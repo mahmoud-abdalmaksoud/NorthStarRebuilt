@@ -1,3 +1,4 @@
+using NorthStar.Domain.Products.Common;
 using NorthStar.Domain.Products.ValueObjects;
 
 namespace NorthStar.Domain.Products;
@@ -5,7 +6,7 @@ namespace NorthStar.Domain.Products;
 /// <summary>
 /// Aggregate root for product details, variants, images, and reviews.
 /// </summary>
-public sealed class Product
+public sealed class Product : Entity<ProductId>
 {
     private readonly List<ProductVariant> _variants = [];
     private readonly List<ProductImage> _images = [];
@@ -17,18 +18,16 @@ public sealed class Product
 
     private Product(ProductId id, ProductName name, ProductDescription description,
         ProductPrice basePrice, ProductSku sku)
+        : base(ProductId.From(id.Value))
     {
         // Revalidate structs so default(T) cannot bypass value-object factories.
-        Id = ProductId.From(id.Value);
         Name = ProductName.From(name.Value);
         Description = ProductDescription.From(description.Value);
         BasePrice = ProductPrice.From(basePrice.Value);
         SKU = ProductSku.From(sku.Value);
         IsActive = true;
-        CreatedAt = DateTime.UtcNow;
     }
 
-    public ProductId Id { get; private set; }
     public ProductName Name { get; private set; }
     public ProductDescription Description { get; private set; }
     public ProductPrice BasePrice { get; private set; }
@@ -36,8 +35,6 @@ public sealed class Product
     public ProductSku SKU { get; private set; }
     public bool IsFeatured { get; private set; }
     public bool IsActive { get; private set; }
-    public DateTime CreatedAt { get; private set; }
-    public DateTime? UpdatedAt { get; private set; }
     public Category? Category { get; private set; }
     public Brand? Brand { get; private set; }
     public ProductAverageRating AverageRating { get; private set; } = ProductAverageRating.Zero;
@@ -358,6 +355,4 @@ public sealed class Product
             ? ProductAverageRating.Zero
             : ProductAverageRating.From(_reviews.Average(review => (decimal)review.RatingValue.Value));
     }
-
-    private void Touch() => UpdatedAt = DateTime.UtcNow;
 }

@@ -1,31 +1,28 @@
+using NorthStar.Domain.Products.Common;
 using NorthStar.Domain.Products.ValueObjects;
 
 namespace NorthStar.Domain.Products;
 
-public sealed class Category
+public sealed class Category : Entity<CategoryId>
 {
     private Category()
     {
     }
 
     private Category(CategoryId id, CategoryName name, Category? parentCategory)
+        : base(CategoryId.From(id.Value))
     {
-        Id = CategoryId.From(id.Value);
         Name = CategoryName.From(name.Value);
         ValidateParent(parentCategory);
         ParentCategory = parentCategory;
         ParentCategoryId = parentCategory?.Id;
         IsActive = true;
-        CreatedAt = DateTime.UtcNow;
     }
 
-    public CategoryId Id { get; private set; }
     public CategoryName Name { get; private set; }
     public CategoryId? ParentCategoryId { get; private set; }
     public Category? ParentCategory { get; private set; }
     public bool IsActive { get; private set; }
-    public DateTime CreatedAt { get; private set; }
-    public DateTime? UpdatedAt { get; private set; }
 
     public static Category Create(CategoryId id, CategoryName name, Category? parentCategory = null) =>
         new(id, name, parentCategory);
@@ -79,6 +76,4 @@ public sealed class Category
             }
         }
     }
-
-    private void Touch() => UpdatedAt = DateTime.UtcNow;
 }

@@ -1,26 +1,23 @@
+using NorthStar.Domain.Products.Common;
 using NorthStar.Domain.Products.ValueObjects;
 
 namespace NorthStar.Domain.Products;
 
-public sealed class Brand
+public sealed class Brand : Entity<BrandId>
 {
     private Brand()
     {
     }
 
     private Brand(BrandId id, BrandName name)
+        : base(BrandId.From(id.Value))
     {
-        Id = BrandId.From(id.Value);
         Name = BrandName.From(name.Value);
         IsActive = true;
-        CreatedAt = DateTime.UtcNow;
     }
 
-    public BrandId Id { get; private set; }
     public BrandName Name { get; private set; }
     public bool IsActive { get; private set; }
-    public DateTime CreatedAt { get; private set; }
-    public DateTime? UpdatedAt { get; private set; }
 
     public static Brand Create(BrandId id, BrandName name) => new(id, name);
 
@@ -41,6 +38,4 @@ public sealed class Brand
         IsActive = false;
         Touch();
     }
-
-    private void Touch() => UpdatedAt = DateTime.UtcNow;
 }

@@ -1,8 +1,9 @@
+using NorthStar.Domain.Products.Common;
 using NorthStar.Domain.Products.ValueObjects;
 
 namespace NorthStar.Domain.Products;
 
-public sealed class ProductVariant
+public sealed class ProductVariant : Entity<ProductVariantId>
 {
     private readonly List<ProductImage> _variantImages = [];
 
@@ -13,8 +14,8 @@ public sealed class ProductVariant
     private ProductVariant(ProductVariantId id, ProductId productId, ProductVariantSize size,
         ProductVariantColor color, ProductVariantSku variantSku,
         ProductVariantStockQuantity stockQuantity, ProductPrice? priceOverride)
+        : base(ProductVariantId.From(id.Value))
     {
-        Id = ProductVariantId.From(id.Value);
         ProductId = ProductId.From(productId.Value);
         Size = ProductVariantSize.From(size.Value);
         Color = ProductVariantColor.From(color.Value);
@@ -22,10 +23,8 @@ public sealed class ProductVariant
         StockQuantity = ProductVariantStockQuantity.From(stockQuantity.Value);
         PriceOverride = ValidatePriceOverride(priceOverride);
         IsActive = true;
-        CreatedAt = DateTime.UtcNow;
     }
 
-    public ProductVariantId Id { get; private set; }
     public ProductId ProductId { get; private set; }
     public ProductVariantSize Size { get; private set; }
     public ProductVariantColor Color { get; private set; }
@@ -33,8 +32,6 @@ public sealed class ProductVariant
     public ProductVariantStockQuantity StockQuantity { get; private set; }
     public ProductPrice? PriceOverride { get; private set; }
     public bool IsActive { get; private set; }
-    public DateTime CreatedAt { get; private set; }
-    public DateTime? UpdatedAt { get; private set; }
     public IReadOnlyCollection<ProductImage> VariantImages => _variantImages.AsReadOnly();
 
     public static ProductVariant Create(ProductVariantId id, ProductId productId,
@@ -104,6 +101,4 @@ public sealed class ProductVariant
 
     private static ProductPrice? ValidatePriceOverride(ProductPrice? price) =>
         price is { } value ? ProductPrice.From(value.Value) : null;
-
-    private void Touch() => UpdatedAt = DateTime.UtcNow;
 }

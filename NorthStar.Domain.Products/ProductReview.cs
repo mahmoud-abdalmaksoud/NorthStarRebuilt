@@ -1,8 +1,9 @@
+using NorthStar.Domain.Products.Common;
 using NorthStar.Domain.Products.ValueObjects;
 
 namespace NorthStar.Domain.Products;
 
-public sealed class ProductReview
+public sealed class ProductReview : Entity<ProductReviewId>
 {
     private ProductReview()
     {
@@ -11,23 +12,19 @@ public sealed class ProductReview
 
     private ProductReview(ProductReviewId id, ProductId productId, string userId,
         ProductReviewRating ratingValue, ProductReviewComment comment)
+        : base(ProductReviewId.From(id.Value))
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(userId);
-        Id = ProductReviewId.From(id.Value);
         ProductId = ProductId.From(productId.Value);
         UserId = userId.Trim();
         RatingValue = ProductReviewRating.From(ratingValue.Value);
         Comment = ProductReviewComment.From(comment.Value);
-        CreatedAt = DateTime.UtcNow;
     }
 
-    public ProductReviewId Id { get; private set; }
     public ProductId ProductId { get; private set; }
     public string UserId { get; private set; }
     public ProductReviewRating RatingValue { get; private set; }
     public ProductReviewComment Comment { get; private set; }
-    public DateTime CreatedAt { get; private set; }
-    public DateTime? UpdatedAt { get; private set; }
 
     public static ProductReview Create(ProductReviewId id, ProductId productId, string userId,
         ProductReviewRating ratingValue, ProductReviewComment comment) => new(id, productId, userId, ratingValue, comment);
@@ -38,6 +35,6 @@ public sealed class ProductReview
         var validatedComment = ProductReviewComment.From(comment.Value);
         RatingValue = validatedRating;
         Comment = validatedComment;
-        UpdatedAt = DateTime.UtcNow;
+        Touch();
     }
 }

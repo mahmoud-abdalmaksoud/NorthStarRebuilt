@@ -4,6 +4,44 @@ The entities follow the existing `Product` style: sealed classes, private constr
 static `Create` factories, private setters, validated value objects, and named methods
 for state changes. The domain has no persistence or web framework dependencies.
 
+## Shared identity and auditing
+
+All six entities inherit from `Common.Entity<TId>`, preserving their existing typed
+IDs. The base class owns `Id`, `CreatedAt`, `UpdatedAt`, `CreatedBy`, and `UpdatedBy`,
+each with a private setter. Its constructor rejects default IDs and initializes
+`CreatedAt` in UTC. Domain mutations call the protected `Touch()` method to update
+`UpdatedAt`. User-audit fields start null and remain unchanged by domain operations.
+Activation remains part of the entities that already support it, and entity equality
+continues to use object references.
+
+`Common.IAuditableEntity` exposes audit getters and `SetCreatedBy` / `SetUpdatedBy`.
+These methods are implemented explicitly, so persistence code uses the interface to
+stamp user metadata. Both require nonblank user IDs and trim surrounding whitespace.
+Creator assignment is immutable after its first assignment; repeating the same
+case-sensitive ID is allowed. Modifier assignment records the latest supplied ID.
+Neither operation changes identity, timestamps, or business state.
+
+```csharp
+// On inserting an entity, using the authenticated actor supplied by the application:
+IAuditableEntity audit = product;
+audit.SetCreatedBy(currentUserId);
+
+// On saving an entity modified through its domain operations:
+audit.SetUpdatedBy(currentUserId);
+```
+
+The saving application should stamp every inserted or modified entity, including
+aggregate children, according to its tracked state. User-audit fields remain null until
+the application supplies an actor. A review's `UserId` identifies its author and is
+independent of the authenticated actor performing a save. Audit values are not inferred
+from domain fields or cascaded from the aggregate root to its children.
+
+Private parameterless entity constructors and a protected parameterless base constructor
+support persistence materialization. The materializer restores inherited
+identity and audit properties from storage; that constructor does not generate metadata.
+This project provides the audit contract only; save interception and authentication
+integration belong in a future application or infrastructure layer.
+
 ## Aggregate boundaries
 
 - `Product` is the aggregate root for variants, images, and reviews. Create children
@@ -36,12 +74,12 @@ jackets.SetParentCategory(clothing); // Move Jackets directly under Clothing.
 jackets.SetParentCategory(null); // Jackets becomes a root category.
 ```
 
-Future persistence mappings should configure `ParentCategoryId` as an optional
+The catalog persistence mappings configure `ParentCategoryId` as an optional
 self-referencing foreign key with `ParentCategory` as its navigation and no inverse
 collection. Query categories by `ParentCategoryId` to find their children. Load the
 proposed parent's complete ancestor chain before changing relationships. Identity
 uniqueness, concurrent hierarchy changes, and deletion rules belong at the application
-or database boundary. This solution does not yet contain ORM mappings.
+or database boundary. See the [persistence documentation](../NorthStar.Persistence.Catalog/README.md).
 
 ## Rules implemented
 
@@ -57,8 +95,8 @@ These rules preserve the catalog fields while keeping their validation in the do
 - Child IDs are unique within their product. Children belonging to another product
   are rejected. Removal identifies a child by its ID, rather than its object reference.
 - Variant SKUs are unique within a product and differ from the product SKU. SKU changes
-  enforce the same rule. Cross-product SKU uniqueness requires an application or
-  persistence-level constraint; an individual aggregate cannot enforce it.
+  enforce the same rule. Persistence also enforces globally unique product SKUs and
+  globally unique variant SKUs in separate table-level namespaces.
 - Variants retain `Size`, `Color`, `VariantSKU`, `StockQuantity`, `PriceOverride`, and
   `VariantImages`. Size and color are required, trimmed, and limited to 50 and 100
   characters respectively. `ProductVariantStockQuantity` corrects the previous type-name
@@ -118,10 +156,10 @@ product.ChangeReviewContent(review.Id, ProductReviewRating.From(4), review.Comme
 with the reviews. Use review operations instead. Existing product creation and detail
 methods remain available; child removal also supports typed IDs.
 
-Private parameterless constructors are retained for future persistence materialization.
-No ORM mapping is configured in this solution. Persistence integrations must map value
-objects and collection backing fields explicitly and load the aggregate state needed
-to enforce its rules before invoking aggregate operations. Authorization for review
-edits belongs in the application layer.
+EF Core mappings live in the sibling `NorthStar.Persistence.Catalog` project, with value
+conversions and explicit collection backing fields. Load the aggregate state needed to
+enforce its rules before invoking aggregate operations. The context preserves audit
+metadata but does not stamp it automatically. Authorization for review edits belongs
+in the application layer.
 
 Run the domain regression tests with `dotnet test NorthStarRebuilt.slnx`.
