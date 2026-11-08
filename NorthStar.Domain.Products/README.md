@@ -16,6 +16,33 @@ for state changes. The domain has no persistence or web framework dependencies.
 - Collections expose read-only wrappers. Their identities, ownership, and membership
   cannot be changed through the public collection API.
 
+## Category hierarchy
+
+Categories form a tree through nullable `ParentCategoryId` and `ParentCategory`
+properties. A category without a parent is a root. Pass an optional parent to
+`Category.Create`, or use `SetParentCategory` to move a category. Passing null makes
+it a root. Descendants continue to reference the moved category through their parent.
+
+Self-parenting and descendant-parenting are rejected before any state changes.
+Assigning the same parent again is a no-op. Changing a parent updates only the moved
+category's UTC timestamp; a newly created category keeps `UpdatedAt` null.
+
+```csharp
+var clothing = Category.Create(CategoryId.New(), CategoryName.From("Clothing"));
+var menswear = Category.Create(CategoryId.New(), CategoryName.From("Men"), clothing);
+var jackets = Category.Create(CategoryId.New(), CategoryName.From("Jackets"), menswear);
+
+jackets.SetParentCategory(clothing); // Move Jackets directly under Clothing.
+jackets.SetParentCategory(null); // Jackets becomes a root category.
+```
+
+Future persistence mappings should configure `ParentCategoryId` as an optional
+self-referencing foreign key with `ParentCategory` as its navigation and no inverse
+collection. Query categories by `ParentCategoryId` to find their children. Load the
+proposed parent's complete ancestor chain before changing relationships. Identity
+uniqueness, concurrent hierarchy changes, and deletion rules belong at the application
+or database boundary. This solution does not yet contain ORM mappings.
+
 ## Rules implemented
 
 These rules preserve the catalog fields while keeping their validation in the domain:
