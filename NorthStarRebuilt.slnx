@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="NorthStar.Domain.Products/NorthStar.Domain.Products.csproj" />
+  <Project Path="NorthStar.Domain.Products.Tests/NorthStar.Domain.Products.Tests.csproj" />
+  <Project Path="NorthStarRebuilt/NorthStarRebuilt.csproj" />
+</Solution>

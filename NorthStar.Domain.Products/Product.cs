@@ -1,0 +1,363 @@
+using NorthStar.Domain.Products.ValueObjects;
+
+namespace NorthStar.Domain.Products;
+
+/// <summary>
+/// Aggregate root for product details, variants, images, and reviews.
+/// </summary>
+public sealed class Product
+{
+    private readonly List<ProductVariant> _variants = [];
+    private readonly List<ProductImage> _images = [];
+    private readonly List<ProductReview> _reviews = [];
+
+    private Product()
+    {
+    }
+
+    private Product(ProductId id, ProductName name, ProductDescription description,
+        ProductPrice basePrice, ProductSku sku)
+    {
+        // Revalidate structs so default(T) cannot bypass value-object factories.
+        Id = ProductId.From(id.Value);
+        Name = ProductName.From(name.Value);
+        Description = ProductDescription.From(description.Value);
+        BasePrice = ProductPrice.From(basePrice.Value);
+        SKU = ProductSku.From(sku.Value);
+        IsActive = true;
+        CreatedAt = DateTime.UtcNow;
+    }
+
+    public ProductId Id { get; private set; }
+    public ProductName Name { get; private set; }
+    public ProductDescription Description { get; private set; }
+    public ProductPrice BasePrice { get; private set; }
+    public ProductPrice? DiscountPrice { get; private set; }
+    public ProductSku SKU { get; private set; }
+    public bool IsFeatured { get; private set; }
+    public bool IsActive { get; private set; }
+    public DateTime CreatedAt { get; private set; }
+    public DateTime? UpdatedAt { get; private set; }
+    public Category? Category { get; private set; }
+    public Brand? Brand { get; private set; }
+    public ProductAverageRating AverageRating { get; private set; } = ProductAverageRating.Zero;
+
+    public IReadOnlyCollection<ProductVariant> Variants => _variants.AsReadOnly();
+    public IReadOnlyCollection<ProductImage> Images => _images.AsReadOnly();
+    public IReadOnlyCollection<ProductReview> Reviews => _reviews.AsReadOnly();
+
+    public static Product Create(ProductId id, ProductName name, ProductDescription description,
+        ProductPrice basePrice, ProductSku sku) => new(id, name, description, basePrice, sku);
+
+    public void ChangeName(ProductName name)
+    {
+        Name = ProductName.From(name.Value);
+        Touch();
+    }
+
+    public void ChangeDescription(ProductDescription description)
+    {
+        Description = ProductDescription.From(description.Value);
+        Touch();
+    }
+
+    public void ChangeBasePrice(ProductPrice basePrice)
+    {
+        var validatedPrice = ProductPrice.From(basePrice.Value);
+        if (DiscountPrice is { } discount && discount.Value > validatedPrice.Value)
+        {
+            throw new InvalidOperationException("The discount price cannot exceed the base price.");
+        }
+
+        BasePrice = validatedPrice;
+        Touch();
+    }
+
+    public void ChangeSku(ProductSku sku)
+    {
+        var validatedSku = ProductSku.From(sku.Value);
+        if (_variants.Any(variant => variant.VariantSKU.Value == validatedSku.Value))
+        {
+            throw new InvalidOperationException("The product SKU must differ from its variant SKUs.");
+        }
+
+        SKU = validatedSku;
+        Touch();
+    }
+
+    public void SetDiscountPrice(ProductPrice? discountPrice)
+    {
+        ProductPrice? validatedPrice = discountPrice is { } price ? ProductPrice.From(price.Value) : null;
+        if (validatedPrice is { } discount && discount.Value > BasePrice.Value)
+        {
+            throw new ArgumentOutOfRangeException(nameof(discountPrice),
+                "The discount price must be between zero and the base price.");
+        }
+
+        DiscountPrice = validatedPrice;
+        Touch();
+    }
+
+    public void Activate()
+    {
+        IsActive = true;
+        Touch();
+    }
+
+    public void Deactivate()
+    {
+        IsActive = false;
+        Touch();
+    }
+
+    public void SetFeatured(bool isFeatured)
+    {
+        IsFeatured = isFeatured;
+        Touch();
+    }
+
+    public void AssignCategory(Category? category)
+    {
+        Category = category;
+        Touch();
+    }
+
+    public void AssignBrand(Brand? brand)
+    {
+        Brand = brand;
+        Touch();
+    }
+
+    public void AddVariant(ProductVariant variant)
+    {
+        ArgumentNullException.ThrowIfNull(variant);
+        EnsureBelongsToProduct(variant.ProductId);
+        if (_variants.Any(existing => existing.Id == variant.Id))
+        {
+            throw new InvalidOperationException("A variant with this id already exists in the product.");
+        }
+
+        EnsureVariantSkuAvailable(variant.VariantSKU);
+        if (variant.VariantImages.Any(image => !_images.Any(existing => ReferenceEquals(existing, image))))
+        {
+            throw new InvalidOperationException("Variant images must already belong to the product image collection.");
+        }
+        _variants.Add(variant);
+        Touch();
+    }
+
+    public void ChangeVariantDetails(ProductVariantId id, ProductVariantSize size, ProductVariantColor color,
+        ProductVariantSku variantSku, ProductPrice? priceOverride = null)
+    {
+        var variant = FindVariant(id);
+        EnsureVariantSkuAvailable(variantSku, id);
+        variant.ChangeDetails(size, color, variantSku, priceOverride);
+        Touch();
+    }
+
+    public void RestockVariant(ProductVariantId id, int quantity)
+    {
+        FindVariant(id).Restock(quantity);
+        Touch();
+    }
+
+    public void ReduceVariantStock(ProductVariantId id, int quantity)
+    {
+        FindVariant(id).ReduceStock(quantity);
+        Touch();
+    }
+
+    public void AddVariantImage(ProductVariantId id, ProductImageId imageId)
+    {
+        var variant = FindVariant(id);
+        var image = FindImage(imageId);
+        variant.AddImage(image);
+        Touch();
+    }
+
+    public bool RemoveVariantImage(ProductVariantId id, ProductImageId imageId)
+    {
+        ProductImageId.From(imageId.Value);
+        var removed = FindVariant(id).RemoveImage(imageId);
+        if (removed) Touch();
+        return removed;
+    }
+
+    public void SetVariantActive(ProductVariantId id, bool isActive)
+    {
+        FindVariant(id).SetActive(isActive);
+        Touch();
+    }
+
+    public bool RemoveVariant(ProductVariant variant)
+    {
+        ArgumentNullException.ThrowIfNull(variant);
+        EnsureBelongsToProduct(variant.ProductId);
+        return RemoveVariant(variant.Id);
+    }
+
+    public bool RemoveVariant(ProductVariantId id)
+    {
+        ProductVariantId.From(id.Value);
+        var variant = _variants.Find(item => item.Id == id);
+        if (variant is null) return false;
+        _variants.Remove(variant);
+        Touch();
+        return true;
+    }
+
+    public void AddImage(ProductImage image, bool makePrimary = false)
+    {
+        ArgumentNullException.ThrowIfNull(image);
+        EnsureBelongsToProduct(image.ProductId);
+        if (_images.Any(existing => existing.Id == image.Id))
+        {
+            throw new InvalidOperationException("An image with this id already exists in the product.");
+        }
+
+        _images.Add(image);
+        if (_images.Count == 1 || makePrimary)
+        {
+            SetPrimaryImage(image.Id);
+        }
+        else
+        {
+            // A removed image may be reattached; its old primary flag is not authoritative.
+            image.SetPrimary(false);
+        }
+
+        Touch();
+    }
+
+    public void ChangeImageDetails(ProductImageId id, ProductImageUrl url, int sortOrder)
+    {
+        FindImage(id).ChangeDetails(url, sortOrder);
+        Touch();
+    }
+
+    public void SetPrimaryImage(ProductImageId id)
+    {
+        var primary = FindImage(id);
+        foreach (var image in _images)
+        {
+            image.SetPrimary(image == primary);
+        }
+
+        Touch();
+    }
+
+    public bool RemoveImage(ProductImage image)
+    {
+        ArgumentNullException.ThrowIfNull(image);
+        EnsureBelongsToProduct(image.ProductId);
+        return RemoveImage(image.Id);
+    }
+
+    public bool RemoveImage(ProductImageId id)
+    {
+        ProductImageId.From(id.Value);
+        var image = _images.Find(item => item.Id == id);
+        if (image is null) return false;
+
+        _images.Remove(image);
+        foreach (var variant in _variants)
+        {
+            variant.RemoveImage(image.Id);
+        }
+        if (image.IsMain)
+        {
+            image.SetPrimary(false);
+            var nextPrimary = _images.MinBy(item => item.SortOrder);
+            if (nextPrimary is not null) nextPrimary.SetPrimary(true);
+        }
+
+        Touch();
+        return true;
+    }
+
+    public void AddReview(ProductReview review)
+    {
+        ArgumentNullException.ThrowIfNull(review);
+        EnsureBelongsToProduct(review.ProductId);
+        if (_reviews.Any(existing => existing.Id == review.Id))
+        {
+            throw new InvalidOperationException("A review with this id already exists in the product.");
+        }
+
+        _reviews.Add(review);
+        RecalculateAverageRating();
+        Touch();
+    }
+
+    public void ChangeReviewContent(ProductReviewId id, ProductReviewRating rating, ProductReviewComment comment)
+    {
+        FindReview(id).ChangeContent(rating, comment);
+        RecalculateAverageRating();
+        Touch();
+    }
+
+    public bool RemoveReview(ProductReview review)
+    {
+        ArgumentNullException.ThrowIfNull(review);
+        EnsureBelongsToProduct(review.ProductId);
+        return RemoveReview(review.Id);
+    }
+
+    public bool RemoveReview(ProductReviewId id)
+    {
+        ProductReviewId.From(id.Value);
+        var review = _reviews.Find(item => item.Id == id);
+        if (review is null) return false;
+        _reviews.Remove(review);
+        RecalculateAverageRating();
+        Touch();
+        return true;
+    }
+
+    private ProductVariant FindVariant(ProductVariantId id)
+    {
+        ProductVariantId.From(id.Value);
+        return _variants.Find(variant => variant.Id == id)
+            ?? throw new KeyNotFoundException("The variant does not belong to this product.");
+    }
+
+    private ProductImage FindImage(ProductImageId id)
+    {
+        ProductImageId.From(id.Value);
+        return _images.Find(image => image.Id == id)
+            ?? throw new KeyNotFoundException("The image does not belong to this product.");
+    }
+
+    private ProductReview FindReview(ProductReviewId id)
+    {
+        ProductReviewId.From(id.Value);
+        return _reviews.Find(review => review.Id == id)
+            ?? throw new KeyNotFoundException("The review does not belong to this product.");
+    }
+
+    private void EnsureBelongsToProduct(ProductId productId)
+    {
+        if (productId != Id)
+        {
+            throw new InvalidOperationException("The entity belongs to a different product.");
+        }
+    }
+
+    private void EnsureVariantSkuAvailable(ProductVariantSku sku, ProductVariantId? exceptId = null)
+    {
+        if (sku.Value == SKU.Value ||
+            _variants.Any(variant => variant.Id != exceptId && variant.VariantSKU == sku))
+        {
+            throw new InvalidOperationException("Variant SKUs must be unique within the product and differ from the product SKU.");
+        }
+    }
+
+    private void RecalculateAverageRating()
+    {
+        AverageRating = _reviews.Count == 0
+            ? ProductAverageRating.Zero
+            : ProductAverageRating.From(_reviews.Average(review => (decimal)review.RatingValue.Value));
+    }
+
+    private void Touch() => UpdatedAt = DateTime.UtcNow;
+}

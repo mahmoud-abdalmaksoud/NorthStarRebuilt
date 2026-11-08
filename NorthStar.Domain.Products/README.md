@@ -1,0 +1,100 @@
+# Product domain
+
+The entities follow the existing `Product` style: sealed classes, private constructors,
+static `Create` factories, private setters, validated value objects, and named methods
+for state changes. The domain has no persistence or web framework dependencies.
+
+## Aggregate boundaries
+
+- `Product` is the aggregate root for variants, images, and reviews. Create children
+  with its `ProductId`, then attach them through `AddVariant`, `AddImage`, or `AddReview`.
+- Child details can only be changed through `Product`. Their mutation methods are
+  internal so callers outside the domain cannot bypass aggregate rules.
+- `Brand` and `Category` are independent catalog entities with their own identity,
+  validated names, and activation behavior. Products can assign or clear them through
+  `AssignBrand` and `AssignCategory`. These references do not transfer ownership.
+- Collections expose read-only wrappers. Their identities, ownership, and membership
+  cannot be changed through the public collection API.
+
+## Rules implemented
+
+These rules preserve the catalog fields while keeping their validation in the domain:
+
+- IDs must be nonempty GUIDs. Each entity has its own ID type, with `New` and `From`
+  factories. Required names are trimmed, nonblank, and at most 200 characters.
+- Factory and mutation boundaries revalidate value objects because a default C# struct
+  can bypass its factory. Zero prices and empty optional descriptions/comments are valid.
+- Prices are nonnegative and rounded to two decimal places using midpoint-to-even
+  rounding. A discount cannot exceed the base price. Changing the base price cannot
+  invalidate an existing discount.
+- Child IDs are unique within their product. Children belonging to another product
+  are rejected. Removal identifies a child by its ID, rather than its object reference.
+- Variant SKUs are unique within a product and differ from the product SKU. SKU changes
+  enforce the same rule. Cross-product SKU uniqueness requires an application or
+  persistence-level constraint; an individual aggregate cannot enforce it.
+- Variants retain `Size`, `Color`, `VariantSKU`, `StockQuantity`, `PriceOverride`, and
+  `VariantImages`. Size and color are required, trimmed, and limited to 50 and 100
+  characters respectively. `ProductVariantStockQuantity` corrects the previous type-name
+  typo. Stock cannot be negative; restocking and depletion require positive quantities,
+  and depletion cannot exceed available stock. A null price override means no override;
+  zero is a valid explicit override.
+- Assign variant images with `AddVariantImage` after adding the image to the product.
+  Duplicate image links are rejected. Removing an image from a product clears its links
+  from all attached variants. A detached variant with images absent from the product
+  cannot be reattached until it has consistent image membership.
+- Image URLs must be absolute HTTP or HTTPS URLs, with a maximum length of 2048.
+  Sort order cannot be negative. A product with images has exactly one primary image;
+  the first image is primary by default. Removing it promotes the remaining image with
+  the lowest sort order, using insertion order to break ties.
+- Images retain `ImageUrl` and `IsMain`; primary selection goes through `SetPrimaryImage`.
+- Reviews retain a nonblank string `UserId` and an integer `RatingValue` from 1 to 5. Comments
+  are optional and limited to 500 characters. `AverageRating` is recalculated after
+  adding, changing, or removing a review, rounded to two decimal places, and is zero
+  when there are no reviews.
+- Creation and mutation timestamps use UTC. Validation occurs before mutation so a
+  rejected operation leaves state and timestamps unchanged.
+
+## Example
+
+```csharp
+var product = Product.Create(
+    ProductId.New(),
+    ProductName.From("North Star jacket"),
+    ProductDescription.From("Water-resistant jacket"),
+    ProductPrice.From(100m),
+    ProductSku.From("JACKET"));
+
+var variant = ProductVariant.Create(
+    ProductVariantId.New(), product.Id,
+    ProductVariantSize.From("Large"),
+    ProductVariantColor.From("Blue"),
+    ProductVariantSku.From("JACKET-BLUE-L"),
+    ProductVariantStockQuantity.From(10),
+    ProductPrice.From(105m));
+
+product.AddVariant(variant);
+product.ChangeVariantDetails(variant.Id, variant.Size, variant.Color, variant.VariantSKU, ProductPrice.From(110m));
+product.RestockVariant(variant.Id, 5);
+product.ReduceVariantStock(variant.Id, 2);
+
+var review = ProductReview.Create(
+    ProductReviewId.New(), product.Id, "customer-123",
+    ProductReviewRating.From(5), ProductReviewComment.From("Great fit"));
+
+product.AddReview(review); // AverageRating is now 5.00.
+product.ChangeReviewContent(review.Id, ProductReviewRating.From(4), review.Comment);
+```
+
+## API and persistence notes
+
+`UpdateAverageRating` has been removed because a caller-supplied average could disagree
+with the reviews. Use review operations instead. Existing product creation and detail
+methods remain available; child removal also supports typed IDs.
+
+Private parameterless constructors are retained for future persistence materialization.
+No ORM mapping is configured in this solution. Persistence integrations must map value
+objects and collection backing fields explicitly and load the aggregate state needed
+to enforce its rules before invoking aggregate operations. Authorization for review
+edits belongs in the application layer.
+
+Run the domain regression tests with `dotnet test NorthStarRebuilt.slnx`.
