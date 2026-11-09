@@ -29,6 +29,12 @@ public sealed class ProductConfiguration : IEntityTypeConfiguration<Product>
             .HasPrecision(3, 2).IsRequired();
         builder.Property(product => product.IsActive).IsRequired();
         builder.Property(product => product.IsFeatured).IsRequired();
+        builder.Property(product => product.IsDeleted).IsRequired();
+        builder.Property(product => product.DeletedAt).HasConversion(CatalogConverters.UtcDateTime).HasPrecision(7);
+        builder.Property(product => product.DeletedBy).IsRequired(false);
+        builder.Property<byte[]>("RowVersion").IsRowVersion();
+        builder.HasIndex(product => product.Name);
+        builder.HasQueryFilter(CatalogQueryFilters.SoftDeletion, product => !product.IsDeleted);
 
         builder.Property<BrandId?>("BrandId").HasConversion(CatalogConverters.BrandId);
         builder.HasOne(product => product.Brand).WithMany().HasForeignKey("BrandId").OnDelete(DeleteBehavior.ClientNoAction);

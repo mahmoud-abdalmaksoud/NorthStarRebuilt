@@ -45,5 +45,6 @@ public abstract class Entity<TId> : IAuditableEntity where TId : notnull
         UpdatedBy = userId.Trim();
     }
 
+    
     protected void Touch() => UpdatedAt = DateTime.UtcNow;
 }

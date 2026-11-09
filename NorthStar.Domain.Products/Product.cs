@@ -35,6 +35,9 @@ public sealed class Product : Entity<ProductId>
     public ProductSku SKU { get; private set; }
     public bool IsFeatured { get; private set; }
     public bool IsActive { get; private set; }
+    public bool IsDeleted { get; private set; }
+    public DateTime? DeletedAt { get; private set; }
+    public string? DeletedBy { get; private set; }
     public Category? Category { get; private set; }
     public Brand? Brand { get; private set; }
     public ProductAverageRating AverageRating { get; private set; } = ProductAverageRating.Zero;
@@ -48,18 +51,21 @@ public sealed class Product : Entity<ProductId>
 
     public void ChangeName(ProductName name)
     {
+        EnsureNotDeleted();
         Name = ProductName.From(name.Value);
         Touch();
     }
 
     public void ChangeDescription(ProductDescription description)
     {
+        EnsureNotDeleted();
         Description = ProductDescription.From(description.Value);
         Touch();
     }
 
     public void ChangeBasePrice(ProductPrice basePrice)
     {
+        EnsureNotDeleted();
         var validatedPrice = ProductPrice.From(basePrice.Value);
         if (DiscountPrice is { } discount && discount.Value > validatedPrice.Value)
         {
@@ -72,6 +78,7 @@ public sealed class Product : Entity<ProductId>
 
     public void ChangeSku(ProductSku sku)
     {
+        EnsureNotDeleted();
         var validatedSku = ProductSku.From(sku.Value);
         if (_variants.Any(variant => variant.VariantSKU.Value == validatedSku.Value))
         {
@@ -84,6 +91,7 @@ public sealed class Product : Entity<ProductId>
 
     public void SetDiscountPrice(ProductPrice? discountPrice)
     {
+        EnsureNotDeleted();
         ProductPrice? validatedPrice = discountPrice is { } price ? ProductPrice.From(price.Value) : null;
         if (validatedPrice is { } discount && discount.Value > BasePrice.Value)
         {
@@ -97,36 +105,62 @@ public sealed class Product : Entity<ProductId>
 
     public void Activate()
     {
+        EnsureNotDeleted();
         IsActive = true;
         Touch();
     }
 
     public void Deactivate()
     {
+        EnsureNotDeleted();
         IsActive = false;
         Touch();
     }
 
     public void SetFeatured(bool isFeatured)
     {
+        EnsureNotDeleted();
         IsFeatured = isFeatured;
+        Touch();
+    }
+
+    public void SoftDelete()
+    {
+        if (IsDeleted) throw new InvalidOperationException("The product is already deleted.");
+        IsDeleted = true;
+        IsActive = false;
+        DeletedAt = DateTime.UtcNow;
+        DeletedBy = null;
+        Touch();
+    }
+
+    public void Restore()
+    {
+        if (!IsDeleted) throw new InvalidOperationException("The product is not deleted.");
+        IsDeleted = false;
+        IsActive = false;
+        DeletedAt = null;
+        DeletedBy = null;
         Touch();
     }
 
     public void AssignCategory(Category? category)
     {
+        EnsureNotDeleted();
         Category = category;
         Touch();
     }
 
     public void AssignBrand(Brand? brand)
     {
+        EnsureNotDeleted();
         Brand = brand;
         Touch();
     }
 
     public void AddVariant(ProductVariant variant)
     {
+        EnsureNotDeleted();
         ArgumentNullException.ThrowIfNull(variant);
         EnsureBelongsToProduct(variant.ProductId);
         if (_variants.Any(existing => existing.Id == variant.Id))
@@ -146,6 +180,7 @@ public sealed class Product : Entity<ProductId>
     public void ChangeVariantDetails(ProductVariantId id, ProductVariantSize size, ProductVariantColor color,
         ProductVariantSku variantSku, ProductPrice? priceOverride = null)
     {
+        EnsureNotDeleted();
         var variant = FindVariant(id);
         EnsureVariantSkuAvailable(variantSku, id);
         variant.ChangeDetails(size, color, variantSku, priceOverride);
@@ -154,18 +189,21 @@ public sealed class Product : Entity<ProductId>
 
     public void RestockVariant(ProductVariantId id, int quantity)
     {
+        EnsureNotDeleted();
         FindVariant(id).Restock(quantity);
         Touch();
     }
 
     public void ReduceVariantStock(ProductVariantId id, int quantity)
     {
+        EnsureNotDeleted();
         FindVariant(id).ReduceStock(quantity);
         Touch();
     }
 
     public void AddVariantImage(ProductVariantId id, ProductImageId imageId)
     {
+        EnsureNotDeleted();
         var variant = FindVariant(id);
         var image = FindImage(imageId);
         variant.AddImage(image);
@@ -174,6 +212,7 @@ public sealed class Product : Entity<ProductId>
 
     public bool RemoveVariantImage(ProductVariantId id, ProductImageId imageId)
     {
+        EnsureNotDeleted();
         ProductImageId.From(imageId.Value);
         var removed = FindVariant(id).RemoveImage(imageId);
         if (removed) Touch();
@@ -182,12 +221,14 @@ public sealed class Product : Entity<ProductId>
 
     public void SetVariantActive(ProductVariantId id, bool isActive)
     {
+        EnsureNotDeleted();
         FindVariant(id).SetActive(isActive);
         Touch();
     }
 
     public bool RemoveVariant(ProductVariant variant)
     {
+        EnsureNotDeleted();
         ArgumentNullException.ThrowIfNull(variant);
         EnsureBelongsToProduct(variant.ProductId);
         return RemoveVariant(variant.Id);
@@ -195,6 +236,7 @@ public sealed class Product : Entity<ProductId>
 
     public bool RemoveVariant(ProductVariantId id)
     {
+        EnsureNotDeleted();
         ProductVariantId.From(id.Value);
         var variant = _variants.Find(item => item.Id == id);
         if (variant is null) return false;
@@ -205,6 +247,7 @@ public sealed class Product : Entity<ProductId>
 
     public void AddImage(ProductImage image, bool makePrimary = false)
     {
+        EnsureNotDeleted();
         ArgumentNullException.ThrowIfNull(image);
         EnsureBelongsToProduct(image.ProductId);
         if (_images.Any(existing => existing.Id == image.Id))
@@ -228,12 +271,14 @@ public sealed class Product : Entity<ProductId>
 
     public void ChangeImageDetails(ProductImageId id, ProductImageUrl url, int sortOrder)
     {
+        EnsureNotDeleted();
         FindImage(id).ChangeDetails(url, sortOrder);
         Touch();
     }
 
     public void SetPrimaryImage(ProductImageId id)
     {
+        EnsureNotDeleted();
         var primary = FindImage(id);
         foreach (var image in _images)
         {
@@ -245,6 +290,7 @@ public sealed class Product : Entity<ProductId>
 
     public bool RemoveImage(ProductImage image)
     {
+        EnsureNotDeleted();
         ArgumentNullException.ThrowIfNull(image);
         EnsureBelongsToProduct(image.ProductId);
         return RemoveImage(image.Id);
@@ -252,6 +298,7 @@ public sealed class Product : Entity<ProductId>
 
     public bool RemoveImage(ProductImageId id)
     {
+        EnsureNotDeleted();
         ProductImageId.From(id.Value);
         var image = _images.Find(item => item.Id == id);
         if (image is null) return false;
@@ -274,6 +321,7 @@ public sealed class Product : Entity<ProductId>
 
     public void AddReview(ProductReview review)
     {
+        EnsureNotDeleted();
         ArgumentNullException.ThrowIfNull(review);
         EnsureBelongsToProduct(review.ProductId);
         if (_reviews.Any(existing => existing.Id == review.Id))
@@ -288,6 +336,7 @@ public sealed class Product : Entity<ProductId>
 
     public void ChangeReviewContent(ProductReviewId id, ProductReviewRating rating, ProductReviewComment comment)
     {
+        EnsureNotDeleted();
         FindReview(id).ChangeContent(rating, comment);
         RecalculateAverageRating();
         Touch();
@@ -295,6 +344,7 @@ public sealed class Product : Entity<ProductId>
 
     public bool RemoveReview(ProductReview review)
     {
+        EnsureNotDeleted();
         ArgumentNullException.ThrowIfNull(review);
         EnsureBelongsToProduct(review.ProductId);
         return RemoveReview(review.Id);
@@ -302,6 +352,7 @@ public sealed class Product : Entity<ProductId>
 
     public bool RemoveReview(ProductReviewId id)
     {
+        EnsureNotDeleted();
         ProductReviewId.From(id.Value);
         var review = _reviews.Find(item => item.Id == id);
         if (review is null) return false;
@@ -354,5 +405,9 @@ public sealed class Product : Entity<ProductId>
         AverageRating = _reviews.Count == 0
             ? ProductAverageRating.Zero
             : ProductAverageRating.From(_reviews.Average(review => (decimal)review.RatingValue.Value));
+    }
+    private void EnsureNotDeleted()
+    {
+        if (IsDeleted) throw new InvalidOperationException("A deleted product must be restored before it can be changed.");
     }
 }

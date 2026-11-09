@@ -238,7 +238,7 @@ public sealed class CatalogPersistenceTests
     }
 
     [SqlServerFact]
-    public async Task Deleting_an_unloaded_product_cascades_children_and_join_rows_but_keeps_catalog_entities()
+    public async Task Physical_product_deletion_is_rejected_and_keeps_children_and_join_rows()
     {
         await using var database = await SqlServerTestDatabase.CreateAsync();
         var product = CatalogTestData.CreateAggregate();
@@ -248,13 +248,14 @@ public sealed class CatalogPersistenceTests
         context.ChangeTracker.Clear();
 
         context.Remove(await context.Products.SingleAsync(item => item.Id == product.Id));
-        await context.SaveChangesAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => context.SaveChangesAsync());
+        context.ChangeTracker.Clear();
 
-        Assert.False(await context.Products.AnyAsync());
-        Assert.False(await context.ProductVariants.AnyAsync());
-        Assert.False(await context.ProductImages.AnyAsync());
-        Assert.False(await context.ProductReviews.AnyAsync());
-        Assert.Empty(await context.Set<Dictionary<string, object>>("ProductVariantImages").ToListAsync());
+        Assert.True(await context.Products.AnyAsync());
+        Assert.Equal(2, await context.ProductVariants.CountAsync());
+        Assert.Equal(2, await context.ProductImages.CountAsync());
+        Assert.Equal(2, await context.ProductReviews.CountAsync());
+        Assert.Equal(2, await context.Set<Dictionary<string, object>>("ProductVariantImages").CountAsync());
         Assert.Equal(1, await context.Brands.CountAsync());
         Assert.Equal(2, await context.Categories.CountAsync());
     }

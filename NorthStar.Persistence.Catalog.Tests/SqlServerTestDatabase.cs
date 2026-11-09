@@ -1,5 +1,7 @@
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using NorthStar.Application.Catalog;
 using Xunit;
 
 namespace NorthStar.Persistence.Catalog.Tests;
@@ -75,6 +77,14 @@ internal sealed class SqlServerTestDatabase : IAsyncDisposable
 
     internal CatalogDbContext CreateContext() => new(
         new DbContextOptionsBuilder<CatalogDbContext>().UseSqlServer(_connectionString).Options);
+
+    internal ServiceProvider CreateApplicationProvider()
+    {
+        var services = new ServiceCollection();
+        services.AddCatalogApplication();
+        services.AddCatalogPersistence(_connectionString);
+        return services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
+    }
 
     public async ValueTask DisposeAsync()
     {

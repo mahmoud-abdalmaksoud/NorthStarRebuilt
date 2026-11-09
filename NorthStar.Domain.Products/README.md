@@ -3,6 +3,7 @@
 The entities follow the existing `Product` style: sealed classes, private constructors,
 static `Create` factories, private setters, validated value objects, and named methods
 for state changes. The domain has no persistence or web framework dependencies.
+CQRS use cases live in the [catalog application project](../NorthStar.Application.Catalog/README.md).
 
 ## Shared identity and auditing
 
@@ -160,6 +161,12 @@ EF Core mappings live in the sibling `NorthStar.Persistence.Catalog` project, wi
 conversions and explicit collection backing fields. Load the aggregate state needed to
 enforce its rules before invoking aggregate operations. The context preserves audit
 metadata but does not stamp it automatically. Authorization for review edits belongs
-in the application layer.
+in a future consuming API; the current application delivery defers authentication and authorization.
+
+Products support `SoftDelete` and `Restore`. Deletion records UTC `DeletedAt`, sets
+`IsDeleted`, deactivates the product, and retains children and SKUs. `DeletedBy` remains
+nullable while user auditing is deferred. Normal product mutations reject deleted
+products. Restoration clears deletion metadata and leaves the product inactive until
+explicit activation. Other domain entities do not gain deletion flags.
 
 Run the domain regression tests with `dotnet test NorthStarRebuilt.slnx`.

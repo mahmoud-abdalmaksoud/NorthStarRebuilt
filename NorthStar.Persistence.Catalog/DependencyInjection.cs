@@ -1,6 +1,9 @@
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using NorthStar.Application.Catalog.Abstractions;
+using NorthStar.Persistence.Catalog.Application;
+using NorthStar.Persistence.Catalog.ReadModel;
 
 namespace NorthStar.Persistence.Catalog;
 
@@ -18,6 +21,10 @@ public static class DependencyInjection
         }
 
         services.AddDbContext<CatalogDbContext>(options => options.UseSqlServer(connectionString));
+        services.AddDbContext<CatalogReadContext>(options => options.UseSqlServer(connectionString));
+        services.AddScoped<IProductWriteRepository, ProductWriteRepository>();
+        services.AddScoped<ICatalogUnitOfWork, CatalogUnitOfWork>();
+        services.AddScoped<IProductReadService, ProductReadService>();
         return services;
     }
 }

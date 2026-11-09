@@ -4,6 +4,9 @@ This .NET 10 project maps the existing domain classes directly to SQL Server thr
 EF Core 10. Each of the six domain entities has its own `IEntityTypeConfiguration<T>`
 class in `Configurations`. `CatalogDbContext` discovers them from this assembly.
 The domain project has no EF Core dependency.
+Persistence now implements the [application layer's ports](../NorthStar.Application.Catalog/README.md),
+including an atomic command unit of work and a separate keyless read context against
+the same tables. The application remains independent of EF Core.
 
 ## Registration
 
@@ -20,6 +23,7 @@ It parses the string without opening a connection. It does not create a database
 apply migrations, or register an audit interceptor. The current web host is not wired
 to persistence yet. A future host can read the connection string from its normal
 configuration and register migrations/design-time tooling separately.
+Use `AddCatalogApplication()` alongside this registration to send CQRS requests.
 
 ## Storage model
 
@@ -42,6 +46,9 @@ configuration and register migrations/design-time tooling separately.
   product from sharing its own SKU with one of its variants.
 - Checks enforce nonnegative prices, valid discounts, stock and image sort order,
   rating ranges, and direct category self-parenting.
+- Products also store `IsDeleted`, nullable `DeletedAt`/`DeletedBy`, and a SQL Server
+  `RowVersion` concurrency token. The application exposes versions as Base64 strings.
+  A product-name index supports the read side's prefix search.
 
 Value conversions preserve the domain's scalar types without adding EF annotations.
 See Microsoft's [value conversion guidance](https://learn.microsoft.com/en-us/ef/core/modeling/value-conversions).
@@ -50,7 +57,9 @@ See Microsoft's [value conversion guidance](https://learn.microsoft.com/en-us/ef
 
 Products have required one-to-many ownership of variants, images, and reviews.
 Their relationships use the existing typed `ProductId` properties and database
-cascade deletion. Removing a tracked child from its product deletes the orphan.
+cascade relationships. Removing a tracked child from its product deletes the orphan.
+Tracked physical product deletion is rejected by the context. Application deletion
+updates the product's soft-delete state and retains its children.
 
 Product brand and category are optional references with typed shadow foreign keys
 named `BrandId` and `CategoryId`. Category's optional `ParentCategoryId` references
@@ -64,12 +73,18 @@ An image can be linked to several variants of its product. The join table has ke
 `(ProductId, Id)` on variants and images. This enforces matching product ownership
 even for direct database writes. Variants cascade deletion to join rows. Images use
 client cascading and database `NO ACTION` to avoid SQL Server multiple cascade paths.
-Load affected links before removing an individual image. Deleting an entire product
-uses the database cascade paths through its variants to remove the links.
+Load affected links before removing an individual image. The physical cascade paths
+remain part of the schema, but the application exposes no hard-delete product command.
 
 Long category cycles and rules spanning multiple rows, such as primary-image
 selection and the review average, continue to be maintained by domain operations.
-There are no triggers or concurrency tokens in this model.
+There are no triggers. Product rowversion protects aggregate commands, including
+child-only changes, through an explicitly concurrency-checked parent UPDATE.
+
+The named `SoftDeletion` global filter covers products, variants, images, reviews,
+and the shared join entity. Explicit restore/deleted-product reads selectively disable
+that filter. Active-only visibility belongs to normal browsing queries; admin queries
+and commands can access inactive products. Query filters are not authorization checks.
 
 ## Loading aggregates for changes
 
@@ -97,10 +112,15 @@ The context does not lazy-load or automatically include navigations. For categor
 reparenting, explicitly load the proposed parent's complete ancestor chain; the
 domain rejects an incomplete chain. Coordinate concurrent hierarchy changes at the
 application/database boundary.
+For application requests, prefer the CQRS handlers: the write repository loads this
+complete state, supplies the caller's expected version, and commits atomically. The
+low-level example above only uses EF's version from when that context loaded the row.
 
 When querying converted value objects, compare the complete value object, for
 example `product.SKU == ProductSku.From(sku)`. Accessing `.Value` inside a query is
 not generally translatable by a scalar value converter.
+The query adapter uses internal primitive/keyless read mappings instead, so text
+search, ordering, and paging execute on SQL Server.
 
 ## User auditing
 
@@ -112,6 +132,15 @@ The consuming application can stamp tracked inserted/modified entities through
 aggregate children, and preserve the immutable creator on modifications. Review
 `UserId` is its business author and is independent of the actor saving changes.
 An authentication-aware save interceptor can be added separately later.
+The current application deliberately defers this stamping too; it has no current-user
+or permission dependency and leaves user-audit metadata as supplied.
+
+## Schema delivery
+
+Migrations and host integration remain deferred. Existing databases need a separately
+reviewed schema upgrade for `Products.IsDeleted`, `DeletedAt`, `DeletedBy`, `RowVersion`,
+and the name index before using these handlers. `EnsureCreated` only builds fresh
+test schemas; it does not upgrade an existing database.
 
 ## Tests
 
@@ -126,7 +155,7 @@ dotnet build NorthStarRebuilt.slnx --configuration Release --no-restore --warnas
 connecting. `CatalogTrackingTests` checks EF graph tracking, backing fields, joins,
 insertions, and orphan deletion without claiming a database round trip.
 
-`CatalogPersistenceTests` uses an actual SQL Server connection. By default it probes
+`CatalogPersistenceTests` and `ApplicationPersistenceTests` use an actual SQL Server connection. By default they probe
 `(localdb)\\MSSQLLocalDB`; when unavailable, those tests are explicitly skipped.
 To run them against another test server, set a process-local connection template:
 

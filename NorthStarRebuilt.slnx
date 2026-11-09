@@ -1,4 +1,6 @@
 <Solution>
+  <Project Path="NorthStar.Application.Catalog/NorthStar.Application.Catalog.csproj" />
+  <Project Path="NorthStar.Application.Catalog.Tests/NorthStar.Application.Catalog.Tests.csproj" />
   <Project Path="NorthStar.Domain.Products/NorthStar.Domain.Catalog.csproj" />
   <Project Path="NorthStar.Domain.Products.Tests/NorthStar.Domain.Products.Tests.csproj" />
   <Project Path="NorthStar.Persistence.Catalog/NorthStar.Persistence.Catalog.csproj" />
