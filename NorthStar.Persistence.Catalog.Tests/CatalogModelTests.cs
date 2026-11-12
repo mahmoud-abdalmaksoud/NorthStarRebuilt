@@ -18,10 +18,15 @@ public sealed class CatalogModelTests
     ];
 
     [Fact]
-    public void Model_maps_six_independent_entities_and_one_join_table()
+    public void Model_maps_domain_entities_join_table_and_read_only_sources_separately()
     {
         using var context = CreateContext();
-        Assert.Equal(7, context.Model.GetEntityTypes().Count());
+        var entities = context.Model.GetEntityTypes().ToArray();
+        Assert.Equal(7, entities.Count(entity => entity.FindPrimaryKey() is not null));
+        var readSources = entities.Where(entity => entity.FindPrimaryKey() is null).ToArray();
+        Assert.Equal(new[] { "Brands", "Categories", "ProductImages", "ProductReviews", "ProductVariantImages", "ProductVariants", "Products" }.Order(),
+            readSources.Select(entity => entity.GetViewName()).Order());
+        Assert.All(readSources, entity => Assert.Null(entity.GetTableName()));
 
         foreach (var type in DomainTypes)
         {
@@ -148,6 +153,8 @@ public sealed class CatalogModelTests
     {
         using var context = CreateContext();
         var script = context.Database.GenerateCreateScript();
+        Assert.Equal(7, System.Text.RegularExpressions.Regex.Matches(script, @"CREATE TABLE \[").Count);
+        Assert.DoesNotContain("CREATE VIEW", script, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("CREATE TABLE [ProductVariantImages]", script);
         Assert.Contains("[Id] uniqueidentifier NOT NULL", script);
         Assert.Contains("[DiscountPrice] decimal(18,2) NULL", script);

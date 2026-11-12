@@ -22,6 +22,8 @@ internal sealed class ProductWriteRepository(CatalogDbContext context) : IProduc
     }
 
     public void Add(Product product) => context.Products.Add(product);
+    public void Add(Brand brand) => context.Brands.Add(brand);
+    public void Add(Category category) => context.Categories.Add(category);
     public byte[] GetVersion(Product product) => context.Entry(product).Property<byte[]>("RowVersion").CurrentValue!.ToArray();
 
     public void SetExpectedVersion(Product product, byte[] version)

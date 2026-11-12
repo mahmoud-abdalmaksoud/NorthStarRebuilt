@@ -17,6 +17,7 @@ public static class DependencyInjection
         });
         services.AddValidatorsFromAssemblyContaining<CreateProductValidator>();
         services.AddScoped<ProductCommandExecutor>();
+        services.AddScoped<CatalogLookupCommandExecutor>();
         services.AddScoped<SkuAvailability>();
         services.AddScoped<CatalogAssignments>();
         return services;

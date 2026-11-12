@@ -7,7 +7,7 @@ namespace NorthStar.Application.Catalog.Products.Queries;
 public sealed record ListDeletedProducts(ProductSearch Search) : ProductListQuery(Search);
 public sealed class ListDeletedProductsValidator : ProductListQueryValidator<ListDeletedProducts>;
 
-public sealed class ListDeletedProductsHandler(IProductReadService reader) : IRequestHandler<ListDeletedProducts, Result<PagedResult<ProductSummaryDto>>>
+public sealed class ListDeletedProductsHandler(IProductReadRepository reader) : IRequestHandler<ListDeletedProducts, Result<PagedResult<ProductSummaryDto>>>
 {
     public async Task<Result<PagedResult<ProductSummaryDto>>> Handle(ListDeletedProducts request, CancellationToken cancellationToken) =>
         Result<PagedResult<ProductSummaryDto>>.Success(

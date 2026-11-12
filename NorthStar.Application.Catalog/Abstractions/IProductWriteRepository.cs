@@ -7,6 +7,8 @@ public interface IProductWriteRepository
 {
     Task<Product?> GetForUpdateAsync(ProductId id, bool includeDeleted, CancellationToken cancellationToken);
     void Add(Product product);
+    void Add(Brand brand);
+    void Add(Category category);
     byte[] GetVersion(Product product);
     void SetExpectedVersion(Product product, byte[] version);
     Task<bool> ProductSkuExistsAsync(ProductSku sku, ProductId? exceptId, CancellationToken cancellationToken);

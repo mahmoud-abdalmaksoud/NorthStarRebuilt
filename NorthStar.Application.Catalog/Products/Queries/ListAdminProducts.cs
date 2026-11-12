@@ -7,7 +7,7 @@ namespace NorthStar.Application.Catalog.Products.Queries;
 public sealed record ListAdminProducts(ProductSearch Search, bool? IsActive = null) : ProductListQuery(Search);
 public sealed class ListAdminProductsValidator : ProductListQueryValidator<ListAdminProducts>;
 
-public sealed class ListAdminProductsHandler(IProductReadService reader) : IRequestHandler<ListAdminProducts, Result<PagedResult<ProductSummaryDto>>>
+public sealed class ListAdminProductsHandler(IProductReadRepository reader) : IRequestHandler<ListAdminProducts, Result<PagedResult<ProductSummaryDto>>>
 {
     public async Task<Result<PagedResult<ProductSummaryDto>>> Handle(ListAdminProducts request, CancellationToken cancellationToken) =>
         Result<PagedResult<ProductSummaryDto>>.Success(

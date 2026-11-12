@@ -14,6 +14,43 @@ namespace NorthStar.Persistence.Catalog.Tests;
 public sealed class ApplicationPersistenceTests
 {
     [SqlServerFact]
+    public async Task Repositories_share_the_catalog_context_transaction_for_reads_commit_and_rollback()
+    {
+        await using var database = await SqlServerTestDatabase.CreateAsync();
+        await using var provider = database.CreateApplicationProvider();
+        await using var scope = provider.CreateAsyncScope();
+        var context = scope.ServiceProvider.GetRequiredService<CatalogDbContext>();
+        var writer = scope.ServiceProvider.GetRequiredService<IProductWriteRepository>();
+        var reader = scope.ServiceProvider.GetRequiredService<IProductReadRepository>();
+        var unit = scope.ServiceProvider.GetRequiredService<ICatalogUnitOfWork>();
+        var product = CatalogTestData.CreateProduct("TRANSACTION-ROLLBACK");
+
+        await unit.BeginAsync(CancellationToken.None);
+        writer.Add(product);
+        // Flush within the unit's transaction without committing it. The read
+        // repository must use this same context/transaction to see the row.
+        await context.SaveChangesAsync();
+        var visible = await reader.GetAsync(product.Id.Value, ProductReadScope.Browse, CancellationToken.None);
+        Assert.NotNull(visible);
+        Assert.Equal(product.Id.Value, visible.Id);
+        Assert.Single(context.ChangeTracker.Entries()); // Keyless reads add no tracked entities.
+
+        await unit.RollbackAsync(CancellationToken.None);
+        Assert.Null(await reader.GetAsync(product.Id.Value, ProductReadScope.Browse, CancellationToken.None));
+        Assert.Empty(context.ChangeTracker.Entries());
+
+        var committed = CatalogTestData.CreateProduct("TRANSACTION-COMMIT");
+        await unit.BeginAsync(CancellationToken.None);
+        writer.Add(committed);
+        await unit.CommitAsync(CancellationToken.None);
+        Assert.NotNull(await reader.GetAsync(committed.Id.Value, ProductReadScope.Browse, CancellationToken.None));
+
+        await using var independent = database.CreateContext();
+        Assert.False(await independent.Products.AnyAsync(item => item.Id == product.Id));
+        Assert.True(await independent.Products.AnyAsync(item => item.Id == committed.Id));
+    }
+
+    [SqlServerFact]
     public async Task Product_variant_image_and_inventory_commands_work_through_mediatr()
     {
         await using var database = await SqlServerTestDatabase.CreateAsync();

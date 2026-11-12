@@ -5,6 +5,16 @@ FluentValidation **12.2.0**. It references the domain and declares persistence p
 The persistence project implements those ports; application handlers do not depend
 on EF Core, SQL Server, or `IQueryable`.
 
+The persistence paths are:
+
+- Commands: handler → `ProductCommandExecutor` → `IProductWriteRepository` and
+  `ICatalogUnitOfWork` → `CatalogDbContext`.
+- Queries: handler → `IProductReadRepository` → the same `CatalogDbContext`.
+
+All three persistence implementations share one scoped context and connection.
+Read calls participate in its current transaction; the unit of work owns saving,
+commit, rollback, and cleanup. Keyless read mappings remain untracked.
+
 MediatR 12.5.0 is intentionally pinned to its
 [Apache 2.0 release](https://raw.githubusercontent.com/LuckyPennySoftware/MediatR/v12.5.0/LICENSE).
 It is an older major version, selected during design.
@@ -37,10 +47,12 @@ if (created.IsSuccess)
 }
 ```
 
-There are no HTTP endpoints, authentication/authorization services, permission
-checks, or automatic user-audit stamping. The web host remains unwired.
+The [Catalog API](../NorthStar.Api.Catalog/README.md) dispatches these requests
+through MediatR, and the existing web host registers all three layers.
+Authentication/authorization services, permission checks, and automatic user-audit
+stamping remain deferred.
 The `Admin` query names select visibility; they do not authorize a caller.
-A future API chooses the appropriate request and adds access control separately.
+The API chooses the appropriate request; access control will be integrated separately.
 
 ## Commands
 
@@ -55,13 +67,18 @@ Requests live under `Products.Commands`, with one handler and validator per requ
 | Images | `AddProductImage`, `UpdateProductImage`, `RemoveProductImage`, `SetPrimaryProductImage` |
 | Variant images | `AssignVariantImage`, `RemoveVariantImage` |
 | Review moderation | `RemoveProductReview` |
+| Review creation | `AddProductReview` |
+| Lookup creation | `CreateBrand`, `CreateCategory` |
 
 Creation generates IDs in the application. Mutation responses contain the product
 ID, committed version, and a resource ID when a child is created or targeted.
 `UpdateProduct` replaces all editable root fields: name, description, SKU, base and
 discount prices, featured status, brand, and category. It is not a PATCH operation.
-Stock changes are positive deltas, not replacements. Review creation and text/rating
-editing, and brand/category management, are deferred.
+Stock changes are positive deltas, not replacements. Review creation recalculates
+the product average through the domain and requires the current product version.
+Brand/category creation uses `CatalogLookupCommandExecutor` and the same write
+repository/unit of work; it returns the created lookup. Categories are created as
+roots. Review editing and brand/category editing/deletion remain deferred.
 
 New brand/category assignments must refer to existing active records. An unchanged
 assignment may be retained after its record becomes inactive, and either assignment
@@ -119,7 +136,7 @@ product returns a conflict. Both operations require the expected version.
 Normal domain mutations also reject deleted products until restoration.
 
 The named `SoftDeletion` EF filters cover products, variants, images, reviews,
-and variant-image links in both write and read contexts. Only explicit deleted-product
+and variant-image links in both domain and keyless read mappings. Only explicit deleted-product
 queries/restore disable that named filter. Active visibility is query-specific, so
 admin commands can still edit inactive products. Tracked physical product deletion
 is rejected by `CatalogDbContext`; variant/image/review removal remains physical.
@@ -153,8 +170,9 @@ Sorting is allowlisted to creation date, name, SKU, and base price, followed by 
 as a stable tie-breaker. The default is newest first. Search follows the existing
 database collation. Reviews sort newest first, then by ID.
 
-Persistence uses an internal keyless read context with primitive scalar mappings to
-the same existing tables. It does not create a second database, replica, or SQL views.
+Persistence implements `IProductReadRepository` with internal keyless primitive
+read mappings inside the same scoped `CatalogDbContext` used by the write repository
+and unit of work. It does not create a second context, database, replica, or SQL views.
 This allows text filters, ordering, counts, and paging to execute in SQL without
 querying members of converted domain value objects or loading entire aggregates.
 

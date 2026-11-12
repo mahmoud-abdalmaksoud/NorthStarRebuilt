@@ -1,0 +1,32 @@
+using System.ComponentModel.DataAnnotations;
+using MediatR;
+using Microsoft.AspNetCore.Mvc;
+using NorthStar.Api.Catalog.Contracts;
+using NorthStar.Api.Catalog.Http;
+using NorthStar.Application.Catalog.Common;
+using NorthStar.Application.Catalog.Products.Commands;
+using NorthStar.Application.Catalog.Products.Queries;
+
+namespace NorthStar.Api.Catalog.Controllers;
+
+[Route("api/catalog/products")]
+public sealed class ProductsController(ISender sender) : CatalogController
+{
+    [HttpGet]
+    [ProducesResponseType<PagedResult<ProductSummaryDto>>(200)]
+    public async Task<IActionResult> Browse([FromQuery] ProductListRequest request, CancellationToken cancellationToken) =>
+        Respond(await sender.Send(new BrowseProducts(request.ToSearch()), cancellationToken));
+
+    [HttpGet("{productId:guid}")]
+    [ProductEtag]
+    [ProducesResponseType<ProductDetailsDto>(200)]
+    public async Task<IActionResult> Get(Guid productId, CancellationToken cancellationToken) =>
+        Respond(await sender.Send(new GetProduct(productId), cancellationToken), value => value.Version);
+
+    [HttpGet("{productId:guid}/reviews")]
+    [ProducesResponseType<ProductReviewsDto>(200)]
+    public async Task<IActionResult> Reviews(Guid productId, CancellationToken cancellationToken,
+        [FromQuery] int page = 1, [FromQuery] int pageSize = 20) =>
+        Respond(await sender.Send(new ListProductReviews(productId, page, pageSize), cancellationToken));
+}
+

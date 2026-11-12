@@ -1,0 +1,239 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
+using NorthStar.Application.Catalog.Common;
+using NorthStar.Application.Catalog.Products.Queries;
+using NorthStar.Domain.Products;
+using NorthStar.Domain.Products.ValueObjects;
+using NorthStar.Persistence.Catalog.Tests;
+using Xunit;
+
+namespace NorthStar.Api.Catalog.Tests;
+
+public sealed class SqlServerHttpTests
+{
+    private const string Admin = "/api/catalog/admin/products";
+
+    [SqlServerFact]
+    public async Task Http_mutations_persist_aggregates_enforce_versions_and_preserve_deleted_visibility()
+    {
+        await using var database = await SqlServerTestDatabase.CreateAsync();
+        await using var factory = new CatalogApiFactory(database.ConnectionString);
+        using var client = factory.CreateClient();
+        using var created = await client.PostAsJsonAsync(Admin, new { name = "Jacket", sku = "HTTP-JACKET", basePrice = 100m });
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        var receipt = await Receipt(created);
+        var path = $"{Admin}/{receipt.ProductId}";
+        Assert.EndsWith(path, created.Headers.Location!.ToString());
+        var version = created.Headers.ETag!.ToString();
+
+        using (var details = await client.GetAsync(path))
+        {
+            Assert.Equal(version, details.Headers.ETag!.ToString());
+            var product = await details.Content.ReadFromJsonAsync<ProductDetailsDto>();
+            Assert.NotNull(product);
+            Assert.Equal(DateTimeKind.Utc, product.CreatedAt.Kind);
+            Assert.Null(product.UpdatedAt);
+            Assert.Null(product.DiscountPrice);
+        }
+        using (var invalid = await client.PostAsJsonAsync(Admin, new { name = "Bad", sku = "INVALID", basePrice = -1m }))
+            await HttpContractTests.AssertProblem(invalid, 400);
+        using (var duplicate = await client.PostAsJsonAsync(Admin, new { name = "Other", sku = "HTTP-JACKET", basePrice = 100m }))
+            await HttpContractTests.AssertProblem(duplicate, 409);
+
+        var oldVersion = version;
+        using (var update = await Send(client, HttpMethod.Put, path, version,
+            new { name = "Updated", description = "Windproof", sku = "HTTP-JACKET", basePrice = 110m, isFeatured = true,
+                productId = Guid.NewGuid(), expectedVersion = "ignored" }))
+        {
+            receipt = await Receipt(update);
+            Assert.Equal(path, $"{Admin}/{receipt.ProductId}"); // Route identity and header version remain authoritative.
+            version = update.Headers.ETag!.ToString();
+            Assert.NotEqual(oldVersion, version);
+        }
+        using (var stale = await Send(client, HttpMethod.Put, path + "/status", oldVersion, new { isActive = false }))
+            await HttpContractTests.AssertProblem(stale, 412);
+
+        Guid firstVariant;
+        using (var add = await Send(client, HttpMethod.Post, path + "/variants", version,
+            new { size = "L", color = "Blue", variantSKU = "HTTP-L", stockQuantity = 10 }))
+        {
+            firstVariant = (await Receipt(add)).ResourceId!.Value;
+            version = add.Headers.ETag!.ToString();
+        }
+        Guid secondVariant;
+        using (var add = await Send(client, HttpMethod.Post, path + "/variants", version,
+            new { size = "XL", color = "Red", variantSKU = "HTTP-XL" }))
+        {
+            secondVariant = (await Receipt(add)).ResourceId!.Value;
+            version = add.Headers.ETag!.ToString();
+        }
+        Guid imageId;
+        using (var add = await Send(client, HttpMethod.Post, path + "/images", version,
+            new { imageUrl = "https://example.com/jacket.jpg", makePrimary = true }))
+        {
+            imageId = (await Receipt(add)).ResourceId!.Value;
+            version = add.Headers.ETag!.ToString();
+        }
+        foreach (var variantId in new[] { firstVariant, secondVariant })
+        {
+            using var assign = await Send(client, HttpMethod.Put, $"{path}/variants/{variantId}/images/{imageId}", version);
+            await Receipt(assign);
+            version = assign.Headers.ETag!.ToString();
+        }
+        using (var restock = await Send(client, HttpMethod.Post, $"{path}/variants/{firstVariant}/stock/restock", version, new { quantity = 5 }))
+        {
+            await Receipt(restock);
+            version = restock.Headers.ETag!.ToString();
+        }
+        using (var reduce = await Send(client, HttpMethod.Post, $"{path}/variants/{firstVariant}/stock/reduce", version, new { quantity = 3 }))
+        {
+            await Receipt(reduce);
+            version = reduce.Headers.ETag!.ToString();
+        }
+        using (var insufficient = await Send(client, HttpMethod.Post, $"{path}/variants/{firstVariant}/stock/reduce", version, new { quantity = 999 }))
+            await HttpContractTests.AssertProblem(insufficient, 409);
+        var aggregate = await client.GetFromJsonAsync<ProductDetailsDto>(path);
+        Assert.Equal(12, aggregate!.Variants.Single(item => item.Id == firstVariant).StockQuantity);
+        Assert.All(aggregate.Variants, item => Assert.Equal(imageId, Assert.Single(item.ImageIds)));
+        Assert.Equal(version, "\"" + aggregate.Version + "\""); // Failed mutation rolled back without advancing the version.
+
+        using (var status = await Send(client, HttpMethod.Put, $"{path}/variants/{secondVariant}/status", version, new { isActive = false }))
+        {
+            await Receipt(status);
+            version = status.Headers.ETag!.ToString();
+        }
+        var normal = await client.GetFromJsonAsync<ProductDetailsDto>($"/api/catalog/products/{receipt.ProductId}");
+        Assert.Single(normal!.Variants);
+        Assert.Equal(2, (await client.GetFromJsonAsync<ProductDetailsDto>(path))!.Variants.Count);
+
+        using (var remove = await Send(client, HttpMethod.Delete, $"{path}/images/{imageId}", version))
+        {
+            await Receipt(remove);
+            version = remove.Headers.ETag!.ToString();
+        }
+        aggregate = await client.GetFromJsonAsync<ProductDetailsDto>(path);
+        Assert.Empty(aggregate!.Images);
+        Assert.All(aggregate.Variants, item => Assert.Empty(item.ImageIds));
+        using (var remove = await Send(client, HttpMethod.Delete, $"{path}/variants/{secondVariant}", version))
+        {
+            await Receipt(remove);
+            version = remove.Headers.ETag!.ToString();
+        }
+
+        using (var deleted = await Send(client, HttpMethod.Delete, path, version))
+        {
+            await Receipt(deleted);
+            version = deleted.Headers.ETag!.ToString();
+        }
+        using (var normalDeleted = await client.GetAsync($"/api/catalog/products/{receipt.ProductId}"))
+            await HttpContractTests.AssertProblem(normalDeleted, 404);
+        using (var adminDeleted = await client.GetAsync(path))
+            await HttpContractTests.AssertProblem(adminDeleted, 404);
+        var deletedPath = $"{Admin}/deleted/{receipt.ProductId}";
+        using (var deleted = await client.GetAsync(deletedPath))
+        {
+            Assert.Equal(HttpStatusCode.OK, deleted.StatusCode);
+            Assert.Equal(version, deleted.Headers.ETag!.ToString());
+        }
+        Assert.Single((await client.GetFromJsonAsync<PagedResult<ProductSummaryDto>>(Admin + "/deleted"))!.Items);
+        Assert.Empty((await client.GetFromJsonAsync<PagedResult<ProductSummaryDto>>(Admin))!.Items);
+        using (var reservedSku = await client.PostAsJsonAsync(Admin, new { name = "Other", sku = "HTTP-JACKET", basePrice = 100m }))
+            await HttpContractTests.AssertProblem(reservedSku, 409);
+
+        using (var restore = await Send(client, HttpMethod.Post, deletedPath + "/restore", version))
+        {
+            await Receipt(restore);
+            version = restore.Headers.ETag!.ToString();
+        }
+        Assert.False((await client.GetFromJsonAsync<ProductDetailsDto>(path))!.IsActive);
+        using (var inactiveBrowse = await client.GetAsync($"/api/catalog/products/{receipt.ProductId}"))
+            await HttpContractTests.AssertProblem(inactiveBrowse, 404);
+        Assert.Empty((await client.GetFromJsonAsync<PagedResult<ProductSummaryDto>>("/api/catalog/products"))!.Items);
+        using (var activate = await Send(client, HttpMethod.Put, path + "/status", version, new { isActive = true }))
+            await Receipt(activate);
+        Assert.Single((await client.GetFromJsonAsync<PagedResult<ProductSummaryDto>>("/api/catalog/products"))!.Items);
+
+        await using var context = database.CreateContext();
+        var persisted = await context.Products.Include(product => product.Variants).SingleAsync();
+        Assert.Null(persisted.CreatedBy);
+        Assert.Null(persisted.UpdatedBy);
+        Assert.Null(persisted.DeletedBy);
+        Assert.Null(persisted.DeletedAt);
+        Assert.Equal(DateTimeKind.Utc, persisted.CreatedAt.Kind);
+        Assert.Equal(DateTimeKind.Utc, persisted.UpdatedAt!.Value.Kind);
+        Assert.Single(persisted.Variants);
+    }
+
+    [SqlServerFact]
+    public async Task Http_reads_validate_and_page_in_sql_and_review_moderation_uses_root_version()
+    {
+        await using var database = await SqlServerTestDatabase.CreateAsync();
+        var parent = Category.Create(CategoryId.New(), CategoryName.From("Clothing"));
+        var category = Category.Create(CategoryId.New(), CategoryName.From("Jackets"), parent);
+        var brand = Brand.Create(BrandId.New(), BrandName.From("North Star"));
+        var product = Product.Create(ProductId.New(), ProductName.From("Jacket Blue"), ProductDescription.From(""),
+            ProductPrice.From(100), ProductSku.From("BLUE"));
+        product.AssignBrand(brand);
+        product.AssignCategory(category);
+        var review = ProductReview.Create(ProductReviewId.New(), product.Id, "private-review-author",
+            ProductReviewRating.From(5), ProductReviewComment.From("Great"));
+        product.AddReview(review);
+        var other = Product.Create(ProductId.New(), ProductName.From("Jacket Red"), ProductDescription.From(""),
+            ProductPrice.From(120), ProductSku.From("RED"));
+        await using (var context = database.CreateContext())
+        {
+            context.Products.AddRange(product, other);
+            await context.SaveChangesAsync();
+        }
+
+        await using var factory = new CatalogApiFactory(database.ConnectionString);
+        using var client = factory.CreateClient();
+        var page = await client.GetFromJsonAsync<PagedResult<ProductSummaryDto>>("/api/catalog/products?search=jacket&pageSize=1&sort=name&descending=false");
+        Assert.Equal(2, page!.TotalCount);
+        Assert.Equal("Jacket Blue", Assert.Single(page.Items).Name);
+        var filtered = await client.GetFromJsonAsync<PagedResult<ProductSummaryDto>>($"/api/catalog/products?brandId={brand.Id.Value}&categoryId={category.Id.Value}");
+        Assert.Equal(product.Id.Value, Assert.Single(filtered!.Items).Id);
+        var brands = await client.GetFromJsonAsync<BrandLookupDto[]>("/api/catalog/brands");
+        Assert.Equal(brand.Id.Value, Assert.Single(brands!).Id);
+        var categories = await client.GetFromJsonAsync<CategoryLookupDto[]>("/api/catalog/categories");
+        Assert.Equal(parent.Id.Value, categories!.Single(item => item.Id == category.Id.Value).ParentCategoryId);
+        using (var invalidPage = await client.GetAsync("/api/catalog/products?page=0"))
+            await HttpContractTests.AssertProblem(invalidPage, 400);
+        using (var invalidSize = await client.GetAsync("/api/catalog/products?pageSize=101"))
+            await HttpContractTests.AssertProblem(invalidSize, 400);
+
+        var reviews = await client.GetFromJsonAsync<ProductReviewsDto>($"/api/catalog/products/{product.Id.Value}/reviews");
+        Assert.Null(Assert.Single(reviews!.Reviews.Items).UserId);
+        var adminReviews = await client.GetFromJsonAsync<ProductReviewsDto>($"{Admin}/{product.Id.Value}/reviews");
+        Assert.Equal("private-review-author", Assert.Single(adminReviews!.Reviews.Items).UserId);
+        using var moderation = await Send(client, HttpMethod.Delete,
+            $"{Admin}/{product.Id.Value}/reviews/{review.Id.Value}", "\"" + adminReviews.Version + "\"");
+        await Receipt(moderation);
+        var details = await client.GetFromJsonAsync<ProductDetailsDto>($"{Admin}/{product.Id.Value}");
+        Assert.Equal(0, details!.ReviewCount);
+        Assert.Equal(0, details.AverageRating);
+        Assert.NotEqual(adminReviews.Version, details.Version);
+        await using var verification = database.CreateContext();
+        Assert.Empty(await verification.ProductReviews.ToListAsync());
+    }
+
+    private static async Task<HttpResponseMessage> Send(HttpClient client, HttpMethod method, string path, string version, object? body = null)
+    {
+        using var request = new HttpRequestMessage(method, path);
+        request.Headers.TryAddWithoutValidation("If-Match", version);
+        if (body is not null) request.Content = JsonContent.Create(body);
+        return await client.SendAsync(request);
+    }
+
+    private static async Task<ProductMutationResult> Receipt(HttpResponseMessage response)
+    {
+        Assert.True(response.IsSuccessStatusCode, await response.Content.ReadAsStringAsync());
+        var result = await response.Content.ReadFromJsonAsync<ProductMutationResult>();
+        Assert.NotNull(result);
+        Assert.Equal("\"" + result.Version + "\"", response.Headers.ETag!.ToString());
+        return result;
+    }
+}
+

@@ -11,6 +11,30 @@ namespace NorthStar.Application.Catalog.Tests;
 public sealed class CommandTests
 {
     [Fact]
+    public async Task Lookup_creation_validates_before_writing_and_rolls_back_failed_commits()
+    {
+        using var app = new ApplicationHarness();
+        var invalid = await app.Sender.Send(new CreateBrand("   "));
+        Assert.False(invalid.IsSuccess);
+        Assert.Equal(0, app.Store.BeginCalls);
+
+        var brand = await app.Sender.Send(new CreateBrand(" Demo Brand "));
+        Assert.True(brand.IsSuccess);
+        Assert.Equal("Demo Brand", brand.Value.Name);
+        Assert.Single(app.Store.Brands);
+        var category = await app.Sender.Send(new CreateCategory(" Shirts "));
+        Assert.True(category.IsSuccess);
+        Assert.Equal("Shirts", category.Value.Name);
+        Assert.Null(category.Value.ParentCategoryId);
+        Assert.Single(app.Store.Categories);
+
+        app.Store.CommitFailure = new InvalidOperationException("Simulated storage failure.");
+        await Assert.ThrowsAsync<InvalidOperationException>(() => app.Sender.Send(new CreateBrand("Uncommitted Brand")));
+        Assert.Single(app.Store.Brands);
+        Assert.Equal(1, app.Store.RollbackCalls);
+    }
+
+    [Fact]
     public async Task Invalid_command_returns_field_errors_without_opening_a_unit_of_work()
     {
         using var app = new ApplicationHarness();

@@ -21,10 +21,9 @@ public static class DependencyInjection
         }
 
         services.AddDbContext<CatalogDbContext>(options => options.UseSqlServer(connectionString));
-        services.AddDbContext<CatalogReadContext>(options => options.UseSqlServer(connectionString));
         services.AddScoped<IProductWriteRepository, ProductWriteRepository>();
         services.AddScoped<ICatalogUnitOfWork, CatalogUnitOfWork>();
-        services.AddScoped<IProductReadService, ProductReadService>();
+        services.AddScoped<IProductReadRepository, ProductReadRepository>();
         return services;
     }
 }

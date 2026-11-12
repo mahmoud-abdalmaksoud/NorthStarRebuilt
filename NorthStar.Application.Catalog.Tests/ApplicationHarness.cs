@@ -21,7 +21,7 @@ internal sealed class ApplicationHarness : IDisposable
         services.AddCatalogApplication();
         services.AddSingleton<IProductWriteRepository>(Store);
         services.AddSingleton<ICatalogUnitOfWork>(Store);
-        services.AddSingleton<IProductReadService>(Reader);
+        services.AddSingleton<IProductReadRepository>(Reader);
         _provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
         _scope = _provider.CreateScope();
     }
@@ -51,6 +51,8 @@ internal sealed class FakeStore(Product? product) : IProductWriteRepository, ICa
 {
     internal Product? Stored { get; private set; } = product;
     private Product? _tracked;
+    private Brand? _newBrand;
+    private Category? _newCategory;
     private byte[]? _expected;
     internal long Version { get; set; } = product is null ? 0 : 1;
     internal string Token => Convert.ToBase64String(BitConverter.GetBytes(Version));
@@ -73,6 +75,8 @@ internal sealed class FakeStore(Product? product) : IProductWriteRepository, ICa
     }
 
     public void Add(Product value) => _tracked = value;
+    public void Add(Brand value) => _newBrand = value;
+    public void Add(Category value) => _newCategory = value;
     public byte[] GetVersion(Product value) => BitConverter.GetBytes(Version);
     public void SetExpectedVersion(Product value, byte[] version) => _expected = version;
 
@@ -94,6 +98,8 @@ internal sealed class FakeStore(Product? product) : IProductWriteRepository, ICa
         cancellationToken.ThrowIfCancellationRequested();
         BeginCalls++;
         _tracked = null;
+        _newBrand = null;
+        _newCategory = null;
         _expected = null;
         return Task.CompletedTask;
     }
@@ -105,8 +111,14 @@ internal sealed class FakeStore(Product? product) : IProductWriteRepository, ICa
         if (CommitFailure is not null) throw CommitFailure;
         if (_expected is not null && !_expected.SequenceEqual(BitConverter.GetBytes(Version)))
             throw new CatalogWriteConflictException("catalog.concurrency", "Changed concurrently.");
-        Stored = _tracked ?? throw new InvalidOperationException("No tracked product.");
-        Version++;
+        if (_tracked is not null)
+        {
+            Stored = _tracked;
+            Version++;
+        }
+        else if (_newBrand is not null) Brands.Add(_newBrand.Id, _newBrand);
+        else if (_newCategory is not null) Categories.Add(_newCategory.Id, _newCategory);
+        else throw new InvalidOperationException("No tracked catalog changes.");
         return Task.CompletedTask;
     }
 
@@ -114,6 +126,8 @@ internal sealed class FakeStore(Product? product) : IProductWriteRepository, ICa
     {
         RollbackCalls++;
         _tracked = null;
+        _newBrand = null;
+        _newCategory = null;
         _expected = null;
         return Task.CompletedTask;
     }
@@ -142,7 +156,7 @@ internal sealed class FakeStore(Product? product) : IProductWriteRepository, ICa
     }
 }
 
-internal sealed class FakeReader : IProductReadService
+internal sealed class FakeReader : IProductReadRepository
 {
     internal int ListCalls { get; private set; }
     internal ProductReadScope? LastScope { get; private set; }

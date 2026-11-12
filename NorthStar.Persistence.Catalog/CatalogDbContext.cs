@@ -4,7 +4,7 @@ using NorthStar.Domain.Products.ValueObjects;
 
 namespace NorthStar.Persistence.Catalog;
 
-public sealed class CatalogDbContext(DbContextOptions<CatalogDbContext> options) : DbContext(options)
+public sealed partial class CatalogDbContext(DbContextOptions<CatalogDbContext> options) : DbContext(options)
 {
     public DbSet<Product> Products => Set<Product>();
     public DbSet<ProductVariant> ProductVariants => Set<ProductVariant>();
@@ -17,6 +17,7 @@ public sealed class CatalogDbContext(DbContextOptions<CatalogDbContext> options)
     {
         base.OnModelCreating(modelBuilder);
         modelBuilder.ApplyConfigurationsFromAssembly(typeof(CatalogDbContext).Assembly);
+        ConfigureReadModel(modelBuilder);
         modelBuilder.Entity<ProductVariant>().HasQueryFilter(CatalogQueryFilters.SoftDeletion,
             variant => Products.Any(product => product.Id == variant.ProductId));
         modelBuilder.Entity<ProductImage>().HasQueryFilter(CatalogQueryFilters.SoftDeletion,

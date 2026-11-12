@@ -2,7 +2,7 @@ using NorthStar.Application.Catalog.Products.Queries;
 
 namespace NorthStar.Application.Catalog.Abstractions;
 
-public interface IProductReadService
+public interface IProductReadRepository
 {
     Task<PagedResult<ProductSummaryDto>> ListAsync(ProductSearch search, ProductReadScope scope, bool? isActive,
         CancellationToken cancellationToken);

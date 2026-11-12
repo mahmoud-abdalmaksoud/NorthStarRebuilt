@@ -4,7 +4,7 @@ using NorthStar.Application.Catalog.Products.Queries;
 
 namespace NorthStar.Persistence.Catalog.ReadModel;
 
-internal sealed class ProductReadService(CatalogReadContext context) : IProductReadService
+internal sealed class ProductReadRepository(CatalogDbContext context) : IProductReadRepository
 {
     public async Task<PagedResult<ProductSummaryDto>> ListAsync(ProductSearch search, ProductReadScope scope,
         bool? isActive, CancellationToken cancellationToken)
@@ -26,9 +26,9 @@ internal sealed class ProductReadService(CatalogReadContext context) : IProductR
             .Skip(checked((search.Page - 1) * search.PageSize)).Take(search.PageSize);
         var rows = await (
             from product in page
-            join brand in context.Brands on product.BrandId equals (Guid?)brand.Id into brands
+            join brand in context.BrandRows on product.BrandId equals (Guid?)brand.Id into brands
             from brand in brands.DefaultIfEmpty()
-            join category in context.Categories on product.CategoryId equals (Guid?)category.Id into categories
+            join category in context.CategoryRows on product.CategoryId equals (Guid?)category.Id into categories
             from category in categories.DefaultIfEmpty()
             select new SummaryRow
             {
@@ -50,18 +50,18 @@ internal sealed class ProductReadService(CatalogReadContext context) : IProductR
         var product = await Products(scope).SingleOrDefaultAsync(row => row.Id == id, cancellationToken);
         if (product is null) return null;
 
-        var variants = Rows(context.Variants, scope).Where(row => row.ProductId == id);
+        var variants = Rows(context.VariantRows, scope).Where(row => row.ProductId == id);
         if (scope == ProductReadScope.Browse) variants = variants.Where(row => row.IsActive);
         var variantRows = await variants.OrderBy(row => row.Id).ToListAsync(cancellationToken);
-        var links = await Rows(context.VariantImages, scope).Where(row => row.ProductId == id).ToListAsync(cancellationToken);
-        var images = await Rows(context.Images, scope).Where(row => row.ProductId == id)
+        var links = await Rows(context.VariantImageRows, scope).Where(row => row.ProductId == id).ToListAsync(cancellationToken);
+        var images = await Rows(context.ImageRows, scope).Where(row => row.ProductId == id)
             .OrderBy(row => row.SortOrder).ThenBy(row => row.Id)
             .Select(row => new ProductImageDto(row.Id, row.ImageUrl, row.SortOrder, row.IsMain)).ToListAsync(cancellationToken);
-        var reviewCount = await Rows(context.Reviews, scope).CountAsync(row => row.ProductId == id, cancellationToken);
+        var reviewCount = await Rows(context.ReviewRows, scope).CountAsync(row => row.ProductId == id, cancellationToken);
         var brandName = product.BrandId.HasValue
-            ? await context.Brands.Where(row => row.Id == product.BrandId).Select(row => row.Name).SingleOrDefaultAsync(cancellationToken) : null;
+            ? await context.BrandRows.Where(row => row.Id == product.BrandId).Select(row => row.Name).SingleOrDefaultAsync(cancellationToken) : null;
         var categoryName = product.CategoryId.HasValue
-            ? await context.Categories.Where(row => row.Id == product.CategoryId).Select(row => row.Name).SingleOrDefaultAsync(cancellationToken) : null;
+            ? await context.CategoryRows.Where(row => row.Id == product.CategoryId).Select(row => row.Name).SingleOrDefaultAsync(cancellationToken) : null;
 
         return new(product.Id, product.Name, product.Description, product.SKU, product.BasePrice, product.DiscountPrice,
             product.IsActive, product.IsFeatured, product.AverageRating, reviewCount, Convert.ToBase64String(product.RowVersion),
@@ -76,7 +76,7 @@ internal sealed class ProductReadService(CatalogReadContext context) : IProductR
     {
         var product = await Products(scope).SingleOrDefaultAsync(row => row.Id == productId, cancellationToken);
         if (product is null) return null;
-        var query = Rows(context.Reviews, scope).Where(row => row.ProductId == productId);
+        var query = Rows(context.ReviewRows, scope).Where(row => row.ProductId == productId);
         var count = await query.CountAsync(cancellationToken);
         var reviews = await query.OrderByDescending(row => row.CreatedAt).ThenBy(row => row.Id)
             .Skip(checked((page - 1) * pageSize)).Take(pageSize)
@@ -86,16 +86,16 @@ internal sealed class ProductReadService(CatalogReadContext context) : IProductR
     }
 
     public async Task<IReadOnlyList<BrandLookupDto>> ListBrandsAsync(CancellationToken cancellationToken) =>
-        await context.Brands.Where(row => row.IsActive).OrderBy(row => row.Name).ThenBy(row => row.Id)
+        await context.BrandRows.Where(row => row.IsActive).OrderBy(row => row.Name).ThenBy(row => row.Id)
             .Select(row => new BrandLookupDto(row.Id, row.Name)).ToListAsync(cancellationToken);
 
     public async Task<IReadOnlyList<CategoryLookupDto>> ListCategoriesAsync(CancellationToken cancellationToken) =>
-        await context.Categories.Where(row => row.IsActive).OrderBy(row => row.Name).ThenBy(row => row.Id)
+        await context.CategoryRows.Where(row => row.IsActive).OrderBy(row => row.Name).ThenBy(row => row.Id)
             .Select(row => new CategoryLookupDto(row.Id, row.Name, row.ParentCategoryId)).ToListAsync(cancellationToken);
 
     private IQueryable<ProductRow> Products(ProductReadScope scope)
     {
-        var query = Rows(context.Products, scope);
+        var query = Rows(context.ProductRows, scope);
         return scope switch
         {
             ProductReadScope.Browse => query.Where(row => row.IsActive),

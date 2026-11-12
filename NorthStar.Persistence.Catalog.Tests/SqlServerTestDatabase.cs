@@ -9,6 +9,9 @@ namespace NorthStar.Persistence.Catalog.Tests;
 internal sealed class SqlServerTestDatabase : IAsyncDisposable
 {
     private const string DatabasePrefix = "NorthStarCatalogTests_";
+    // Database creation/removal can outlast SqlClient's 30-second default on LocalDB.
+    // This affects fixture DDL only, not application command/query timeouts.
+    private const int DatabaseDdlTimeoutSeconds = 120;
     private const string LocalDbConnection =
         "Server=(localdb)\\MSSQLLocalDB;Database=master;Integrated Security=True;TrustServerCertificate=True;Connect Timeout=3";
 
@@ -30,6 +33,8 @@ internal sealed class SqlServerTestDatabase : IAsyncDisposable
     private readonly string _masterConnectionString;
     private readonly string _connectionString;
     private bool _ownsDatabase;
+
+    internal string ConnectionString => _connectionString;
 
     private SqlServerTestDatabase()
     {
@@ -59,6 +64,7 @@ internal sealed class SqlServerTestDatabase : IAsyncDisposable
             await using var connection = new SqlConnection(database._masterConnectionString);
             await connection.OpenAsync();
             await using var create = connection.CreateCommand();
+            create.CommandTimeout = DatabaseDdlTimeoutSeconds;
             // The name is generated here, never read from an external connection string.
             create.CommandText = $"CREATE DATABASE [{database._databaseName}]";
             await create.ExecuteNonQueryAsync();
@@ -98,6 +104,7 @@ internal sealed class SqlServerTestDatabase : IAsyncDisposable
         await using var connection = new SqlConnection(_masterConnectionString);
         await connection.OpenAsync();
         await using var drop = connection.CreateCommand();
+        drop.CommandTimeout = DatabaseDdlTimeoutSeconds;
         drop.CommandText = $"ALTER DATABASE [{_databaseName}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{_databaseName}]";
         await drop.ExecuteNonQueryAsync();
         _ownsDatabase = false;

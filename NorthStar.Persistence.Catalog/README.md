@@ -5,8 +5,15 @@ EF Core 10. Each of the six domain entities has its own `IEntityTypeConfiguratio
 class in `Configurations`. `CatalogDbContext` discovers them from this assembly.
 The domain project has no EF Core dependency.
 Persistence now implements the [application layer's ports](../NorthStar.Application.Catalog/README.md),
-including an atomic command unit of work and a separate keyless read context against
-the same tables. The application remains independent of EF Core.
+including an atomic command unit of work and keyless read mappings in the same scoped
+`CatalogDbContext`. The application remains independent of EF Core.
+
+`ProductWriteRepository`, `ProductReadRepository`, and `CatalogUnitOfWork` receive
+that context through dependency injection. Query handlers use `IProductReadRepository`;
+command handlers use the command executor with the write repository and unit of work.
+Reads share the current transaction, while only the unit of work saves and commits
+commands. The keyless mappings target the existing tables as read-only sources;
+they add no physical tables or SQL views.
 
 ## Registration
 
@@ -20,9 +27,10 @@ services.AddCatalogPersistence(connectionString);
 
 The registration method requires a connection string containing a server and database.
 It parses the string without opening a connection. It does not create a database,
-apply migrations, or register an audit interceptor. The current web host is not wired
-to persistence yet. A future host can read the connection string from its normal
-configuration and register migrations/design-time tooling separately.
+apply migrations, or register an audit interceptor. The existing web host reads
+`ConnectionStrings:Catalog` and registers persistence alongside the application
+and [Catalog API](../NorthStar.Api.Catalog/README.md).
+Migrations/design-time tooling remain a separate integration.
 Use `AddCatalogApplication()` alongside this registration to send CQRS requests.
 
 ## Storage model
@@ -137,10 +145,12 @@ or permission dependency and leaves user-audit metadata as supplied.
 
 ## Schema delivery
 
-Migrations and host integration remain deferred. Existing databases need a separately
+Migrations remain deferred. Existing databases need a separately
 reviewed schema upgrade for `Products.IsDeleted`, `DeletedAt`, `DeletedBy`, `RowVersion`,
 and the name index before using these handlers. `EnsureCreated` only builds fresh
-test schemas; it does not upgrade an existing database.
+test schemas or a fresh development catalog through the host's explicit
+`--initialize-catalog` command; it does not upgrade an existing database.
+The [clothing catalog seed](../scripts/README.md) creates sample rows through HTTP.
 
 ## Tests
 

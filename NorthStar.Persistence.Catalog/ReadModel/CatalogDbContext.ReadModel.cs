@@ -1,19 +1,20 @@
 using Microsoft.EntityFrameworkCore;
 using NorthStar.Persistence.Catalog.Configurations;
+using NorthStar.Persistence.Catalog.ReadModel;
 
-namespace NorthStar.Persistence.Catalog.ReadModel;
+namespace NorthStar.Persistence.Catalog;
 
-internal sealed class CatalogReadContext(DbContextOptions<CatalogReadContext> options) : DbContext(options)
+public sealed partial class CatalogDbContext
 {
-    internal DbSet<ProductRow> Products => Set<ProductRow>();
-    internal DbSet<VariantRow> Variants => Set<VariantRow>();
-    internal DbSet<ImageRow> Images => Set<ImageRow>();
-    internal DbSet<ReviewRow> Reviews => Set<ReviewRow>();
-    internal DbSet<VariantImageRow> VariantImages => Set<VariantImageRow>();
-    internal DbSet<BrandRow> Brands => Set<BrandRow>();
-    internal DbSet<CategoryRow> Categories => Set<CategoryRow>();
+    internal DbSet<ProductRow> ProductRows => Set<ProductRow>();
+    internal DbSet<VariantRow> VariantRows => Set<VariantRow>();
+    internal DbSet<ImageRow> ImageRows => Set<ImageRow>();
+    internal DbSet<ReviewRow> ReviewRows => Set<ReviewRow>();
+    internal DbSet<VariantImageRow> VariantImageRows => Set<VariantImageRow>();
+    internal DbSet<BrandRow> BrandRows => Set<BrandRow>();
+    internal DbSet<CategoryRow> CategoryRows => Set<CategoryRow>();
 
-    protected override void OnModelCreating(ModelBuilder model)
+    private void ConfigureReadModel(ModelBuilder model)
     {
         model.Entity<ProductRow>().HasNoKey().ToView("Products");
         model.Entity<VariantRow>().HasNoKey().ToView("ProductVariants");
@@ -35,12 +36,12 @@ internal sealed class CatalogReadContext(DbContextOptions<CatalogReadContext> op
 
         model.Entity<ProductRow>().HasQueryFilter(CatalogQueryFilters.SoftDeletion, row => !row.IsDeleted);
         model.Entity<VariantRow>().HasQueryFilter(CatalogQueryFilters.SoftDeletion,
-            row => Products.Any(product => product.Id == row.ProductId));
+            row => ProductRows.Any(product => product.Id == row.ProductId));
         model.Entity<ImageRow>().HasQueryFilter(CatalogQueryFilters.SoftDeletion,
-            row => Products.Any(product => product.Id == row.ProductId));
+            row => ProductRows.Any(product => product.Id == row.ProductId));
         model.Entity<ReviewRow>().HasQueryFilter(CatalogQueryFilters.SoftDeletion,
-            row => Products.Any(product => product.Id == row.ProductId));
+            row => ProductRows.Any(product => product.Id == row.ProductId));
         model.Entity<VariantImageRow>().HasQueryFilter(CatalogQueryFilters.SoftDeletion,
-            row => Products.Any(product => product.Id == row.ProductId));
+            row => ProductRows.Any(product => product.Id == row.ProductId));
     }
 }
