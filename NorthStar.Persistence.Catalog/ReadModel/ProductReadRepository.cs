@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using NorthStar.Application.Catalog.Abstractions;
 using NorthStar.Application.Catalog.Products.Queries;
+using NorthStar.Persistence.Catalog.ReadModel.Search;
 
 namespace NorthStar.Persistence.Catalog.ReadModel;
 
@@ -10,11 +11,14 @@ internal sealed class ProductReadRepository(CatalogDbContext context) : IProduct
         bool? isActive, CancellationToken cancellationToken)
     {
         var query = Products(scope);
+        string? searchTerm = null;
         if (!string.IsNullOrWhiteSpace(search.Search))
         {
-            var prefix = search.Search.Trim();
-            var skuPrefix = prefix.ToUpperInvariant();
-            query = query.Where(product => product.Name.Contains(prefix) || product.SKU.Contains(skuPrefix) || product.Description.Contains(prefix));
+            searchTerm = search.Search.Trim();
+            var skuTerm = searchTerm.ToUpperInvariant();
+            query = query.Where(product => product.Name.Contains(searchTerm) ||
+                product.SKU.Contains(skuTerm) ||
+                (product.Description != null && product.Description.Contains(searchTerm)));
         }
         if (search.BrandId.HasValue) query = query.Where(product => product.BrandId == search.BrandId);
         if (search.CategoryId.HasValue) query = query.Where(product => product.CategoryId == search.CategoryId);
@@ -22,7 +26,10 @@ internal sealed class ProductReadRepository(CatalogDbContext context) : IProduct
         if (scope == ProductReadScope.Admin && isActive.HasValue) query = query.Where(product => product.IsActive == isActive);
 
         var count = await query.CountAsync(cancellationToken);
-        var page = Sort(query, search).ThenBy(product => product.Id)
+        var orderedQuery = searchTerm is null
+            ? Sort(query, search)
+            : query.OrderByDescending(ProductSearchRanking.BuildScore(searchTerm));
+        var page = orderedQuery.ThenBy(product => product.Id)
             .Skip(checked((search.Page - 1) * search.PageSize)).Take(search.PageSize);
         var rows = await (
             from product in page
