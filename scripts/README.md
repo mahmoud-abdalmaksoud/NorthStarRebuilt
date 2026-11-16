@@ -14,8 +14,10 @@ dotnet run --project NorthStarRebuilt --launch-profile http
 ```
 
 If `TestDB` is not installed on another machine, first run `sqllocaldb create TestDB`.
-Initialization uses EF Core `EnsureCreated` in Development only. It creates the
-schema without inserting sample rows. It does not migrate an existing schema.
+Initialization applies EF Core migrations in Development only, then exits without
+inserting sample rows. Existing databases created with `EnsureCreated` require
+explicit adoption first; see the [Infrastructure adoption guide](../NorthStar.Infrastructure.Catalog/README.md#adopting-an-existing-database).
+Normal API startup leaves the schema unchanged.
 
 In another terminal, seed through HTTP:
 

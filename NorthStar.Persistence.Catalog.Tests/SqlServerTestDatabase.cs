@@ -56,7 +56,7 @@ internal sealed class SqlServerTestDatabase : IAsyncDisposable
             ? null
             : "SQL Server integration test unavailable: LocalDB cannot be opened. Set NORTHSTAR_TEST_SQLSERVER to a test server connection.";
 
-    internal static async Task<SqlServerTestDatabase> CreateAsync()
+    internal static async Task<SqlServerTestDatabase> CreateAsync(bool initializeSchema = true)
     {
         var database = new SqlServerTestDatabase();
         try
@@ -70,8 +70,11 @@ internal sealed class SqlServerTestDatabase : IAsyncDisposable
             await create.ExecuteNonQueryAsync();
             database._ownsDatabase = true;
 
-            await using var context = database.CreateContext();
-            await context.Database.EnsureCreatedAsync();
+            if (initializeSchema)
+            {
+                await using var context = database.CreateContext();
+                await context.Database.EnsureCreatedAsync();
+            }
             return database;
         }
         catch

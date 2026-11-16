@@ -27,10 +27,11 @@ services.AddCatalogPersistence(connectionString);
 
 The registration method requires a connection string containing a server and database.
 It parses the string without opening a connection. It does not create a database,
-apply migrations, or register an audit interceptor. The existing web host reads
-`ConnectionStrings:Catalog` and registers persistence alongside the application
-and [Catalog API](../NorthStar.Api.Catalog/README.md).
-Migrations/design-time tooling remain a separate integration.
+apply migrations, or register an audit interceptor. An optional SQL Server options
+callback allows a consuming integration to select its migration assembly.
+The existing web host registers persistence through
+[Catalog Infrastructure](../NorthStar.Infrastructure.Catalog/README.md), which owns
+migrations, design-time tooling, configuration validation and readiness.
 Use `AddCatalogApplication()` alongside this registration to send CQRS requests.
 
 ## Storage model
@@ -145,11 +146,14 @@ or permission dependency and leaves user-audit metadata as supplied.
 
 ## Schema delivery
 
-Migrations remain deferred. Existing databases need a separately
-reviewed schema upgrade for `Products.IsDeleted`, `DeletedAt`, `DeletedBy`, `RowVersion`,
-and the name index before using these handlers. `EnsureCreated` only builds fresh
-test schemas or a fresh development catalog through the host's explicit
-`--initialize-catalog` command; it does not upgrade an existing database.
+The initial migration and snapshot live in
+[Catalog Infrastructure](../NorthStar.Infrastructure.Catalog/README.md).
+The host's Development-only `--initialize-catalog` command now applies migrations;
+normal startup leaves databases unchanged. Databases previously created with
+`EnsureCreated` require explicit schema verification and history-only adoption.
+Older schemas need separately reviewed upgrades for missing definitions such as
+`Products.IsDeleted`, `DeletedAt`, `DeletedBy`, `RowVersion` and the name index.
+`EnsureCreated` remains a persistence-test utility and does not upgrade databases.
 The [clothing catalog seed](../scripts/README.md) creates sample rows through HTTP.
 
 ## Tests
@@ -181,6 +185,9 @@ The fixture replaces the template database with a fresh
 database it successfully created. It never reuses an application database.
 Tables are created using `EnsureCreated` inside these isolated test databases;
 no migration is generated or applied to an application database.
+
+The separate Infrastructure SQL suite exercises migration creation, repeatability,
+rollback, explicit history-only adoption and readiness in isolated databases.
 
 The SQL Server suite covers aggregate round trips, nullable values, UTC/audit metadata,
 typed-ID and value-object queries, category moves, shared images, cross-product image

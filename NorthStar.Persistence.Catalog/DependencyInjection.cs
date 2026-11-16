@@ -1,5 +1,6 @@
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using NorthStar.Application.Catalog.Abstractions;
 using NorthStar.Persistence.Catalog.Application;
@@ -9,7 +10,8 @@ namespace NorthStar.Persistence.Catalog;
 
 public static class DependencyInjection
 {
-    public static IServiceCollection AddCatalogPersistence(this IServiceCollection services, string connectionString)
+    public static IServiceCollection AddCatalogPersistence(this IServiceCollection services, string connectionString,
+        Action<SqlServerDbContextOptionsBuilder>? configureSqlServer = null)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
@@ -20,7 +22,7 @@ public static class DependencyInjection
             throw new ArgumentException("A SQL Server connection string must specify a server and database.", nameof(connectionString));
         }
 
-        services.AddDbContext<CatalogDbContext>(options => options.UseSqlServer(connectionString));
+        services.AddDbContext<CatalogDbContext>(options => options.UseSqlServer(connectionString, configureSqlServer));
         services.AddScoped<IProductWriteRepository, ProductWriteRepository>();
         services.AddScoped<ICatalogUnitOfWork, CatalogUnitOfWork>();
         services.AddScoped<IProductReadRepository, ProductReadRepository>();

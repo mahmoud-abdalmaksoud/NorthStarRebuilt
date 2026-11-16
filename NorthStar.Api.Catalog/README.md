@@ -24,7 +24,7 @@ Alternatively set `ConnectionStrings__Catalog` in the process environment.
 Startup fails clearly if the setting is missing or lacks a server/database.
 Registration validates configuration without opening a connection.
 
-The host registers `AddCatalogApplication()`, `AddCatalogPersistence(connectionString)`,
+The host registers `AddCatalogApplication()`, `AddCatalogInfrastructure(configuration)`,
 and `AddControllers().AddCatalogApi()`, then calls `MapControllers()`.
 The original `GET /` still returns `Hello World!`.
 
@@ -32,11 +32,12 @@ Development exposes OpenAPI JSON at `/openapi/v1.json` and Swagger UI at
 `/swagger`. Both are unavailable outside Development.
 The document uses the built-in OpenAPI generator; Swagger UI displays that document.
 
-The explicit Development-only `--initialize-catalog` command creates a fresh database
-and schema with `EnsureCreated`, then exits. Normal startup does not create databases
-or apply schema updates. See the [clothing seed instructions](../scripts/README.md).
-Migrations and design-time tooling remain deferred for existing databases.
-See the [persistence schema requirements](../NorthStar.Persistence.Catalog/README.md#schema-delivery).
+The explicit Development-only `--initialize-catalog` command applies catalog
+migrations, then exits. Normal startup does not create databases or apply schema
+updates. See the [clothing seed instructions](../scripts/README.md) and
+[Infrastructure migration/adoption guide](../NorthStar.Infrastructure.Catalog/README.md).
+`GET /health/live` checks host availability without SQL; `GET /health/ready` checks
+SQL connectivity and matching migration history. They return plain text status only.
 
 ## Routes
 

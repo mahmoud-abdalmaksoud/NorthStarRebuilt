@@ -14,7 +14,7 @@ internal sealed class ProductReadRepository(CatalogDbContext context) : IProduct
         {
             var prefix = search.Search.Trim();
             var skuPrefix = prefix.ToUpperInvariant();
-            query = query.Where(product => product.Name.StartsWith(prefix) || product.SKU.StartsWith(skuPrefix));
+            query = query.Where(product => product.Name.Contains(prefix) || product.SKU.Contains(skuPrefix) || product.Description.Contains(prefix));
         }
         if (search.BrandId.HasValue) query = query.Where(product => product.BrandId == search.BrandId);
         if (search.CategoryId.HasValue) query = query.Where(product => product.CategoryId == search.CategoryId);

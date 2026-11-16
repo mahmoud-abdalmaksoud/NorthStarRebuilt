@@ -183,9 +183,12 @@ as supplied; this delivery adds no current-user provider or automatic stamping.
 A future authentication-aware save integration can use the existing audit contract.
 
 The mappings now require `Products.IsDeleted`, `DeletedAt`, `DeletedBy`, and a
-`RowVersion` column, plus the product-name search index. Migrations and deployment
-are deferred. `EnsureCreated` is used only for fresh isolated test databases; it
-does not upgrade an existing application's schema.
+`RowVersion` column, plus the product-name search index.
+[Catalog Infrastructure](../NorthStar.Infrastructure.Catalog/README.md) now owns
+migrations, design-time tooling and readiness. Deployment is explicit; the host
+does not migrate on normal startup. Existing `EnsureCreated` databases require
+schema verification and history-only adoption; older schemas require a separately
+reviewed upgrade. Persistence tests still use `EnsureCreated` for isolated databases.
 
 Run `dotnet test NorthStarRebuilt.slnx --configuration Release` for application,
 domain, and persistence tests. SQL Server tests use `NORTHSTAR_TEST_SQLSERVER` or

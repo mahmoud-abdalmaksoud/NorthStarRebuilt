@@ -1,38 +1,36 @@
 using NorthStar.Api.Catalog;
 using NorthStar.Api.Catalog.Http;
 using NorthStar.Application.Catalog;
+using NorthStar.Infrastructure.Catalog;
 using NorthStar.Persistence.Catalog;
 using NorthStarRebuilt.Http;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 
 namespace NorthStarRebuilt;
 
 public class Program
 {
-    public static void Main(string[] args)
+    public static async Task Main(string[] args)
     {
         var builder = WebApplication.CreateBuilder(args);
-        var connectionString = builder.Configuration.GetConnectionString("Catalog");
-        if (string.IsNullOrWhiteSpace(connectionString))
-            throw new InvalidOperationException("ConnectionStrings:Catalog is required. Configure it with user secrets or ConnectionStrings__Catalog.");
-
         builder.Services.AddCatalogApplication();
-        builder.Services.AddCatalogPersistence(connectionString);
+        builder.Services.AddCatalogInfrastructure(builder.Configuration);
         builder.Services.AddControllers().AddCatalogApi();
         builder.Services.AddProblemDetails(options =>
             options.CustomizeProblemDetails = context => CatalogHttpErrors.Enrich(context.HttpContext, context.ProblemDetails));
         builder.Services.AddExceptionHandler<CatalogExceptionHandler>();
         builder.Services.AddOpenApi(options => options.AddOperationTransformer<CatalogOperationTransformer>());
 
-        var app = builder.Build();
+        await using var app = builder.Build();
         if (args.Contains("--initialize-catalog", StringComparer.Ordinal))
         {
             if (!app.Environment.IsDevelopment())
                 throw new InvalidOperationException("Catalog initialization is only available in Development.");
-            using var scope = app.Services.CreateScope();
+            await using var scope = app.Services.CreateAsyncScope();
             var database = scope.ServiceProvider.GetRequiredService<CatalogDbContext>();
-            database.Database.EnsureCreated();
-            Console.WriteLine("Catalog database initialized. No sample rows were inserted; run scripts/Seed-ClothingCatalog.ps1 through the API.");
+            await database.Database.MigrateAsync();
+            Console.WriteLine("Catalog migrations applied. No sample rows were inserted; run scripts/Seed-ClothingCatalog.ps1 through the API.");
             return;
         }
         app.UseExceptionHandler();
@@ -49,7 +47,12 @@ public class Program
         }
 
         app.MapGet("/", () => "Hello World!");
+        app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false });
+        app.MapHealthChecks("/health/ready", new HealthCheckOptions
+        {
+            Predicate = registration => registration.Tags.Contains("ready")
+        });
         app.MapControllers();
-        app.Run();
+        await app.RunAsync();
     }
 }

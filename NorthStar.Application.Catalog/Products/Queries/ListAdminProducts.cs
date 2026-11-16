@@ -9,7 +9,10 @@ public sealed class ListAdminProductsValidator : ProductListQueryValidator<ListA
 
 public sealed class ListAdminProductsHandler(IProductReadRepository reader) : IRequestHandler<ListAdminProducts, Result<PagedResult<ProductSummaryDto>>>
 {
-    public async Task<Result<PagedResult<ProductSummaryDto>>> Handle(ListAdminProducts request, CancellationToken cancellationToken) =>
-        Result<PagedResult<ProductSummaryDto>>.Success(
+    public async Task<Result<PagedResult<ProductSummaryDto>>> Handle(ListAdminProducts request, CancellationToken cancellationToken)
+    {
+
+        return Result<PagedResult<ProductSummaryDto>>.Success(
             await reader.ListAsync(request.Search, ProductReadScope.Admin, request.IsActive, cancellationToken));
+    }
 }
