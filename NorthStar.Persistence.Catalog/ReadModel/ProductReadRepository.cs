@@ -1,4 +1,6 @@
+using Dapper;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using NorthStar.Application.Catalog.Abstractions;
 using NorthStar.Application.Catalog.Products.Queries;
 using NorthStar.Persistence.Catalog.ReadModel.Search;
@@ -54,51 +56,115 @@ internal sealed class ProductReadRepository(CatalogDbContext context) : IProduct
 
     public async Task<ProductDetailsDto?> GetAsync(Guid id, ProductReadScope scope, CancellationToken cancellationToken)
     {
-        var product = await Products(scope).SingleOrDefaultAsync(row => row.Id == id, cancellationToken);
+        var visibility = ProductVisibility(scope);
+        var sql = $"""
+            SELECT p.Id, p.Name, p.Description, p.SKU, p.BasePrice, p.DiscountPrice,
+                   p.IsActive, p.IsFeatured, p.AverageRating, p.RowVersion, p.BrandId, p.CategoryId,
+                   p.CreatedAt, p.UpdatedAt, p.DeletedAt
+            FROM Products p WHERE p.Id = @Id AND {visibility};
+
+            SELECT v.Id, v.Size, v.Color, v.VariantSKU, v.StockQuantity, v.PriceOverride, v.IsActive
+            FROM ProductVariants v INNER JOIN Products p ON p.Id = v.ProductId
+            WHERE p.Id = @Id AND {visibility} AND (@Browse = 0 OR v.IsActive = 1)
+            ORDER BY v.Id;
+
+            SELECT vi.ProductVariantId, vi.ProductImageId
+            FROM ProductVariantImages vi INNER JOIN Products p ON p.Id = vi.ProductId
+            WHERE p.Id = @Id AND {visibility};
+
+            SELECT i.Id, i.ImageUrl, i.SortOrder, i.IsMain
+            FROM ProductImages i INNER JOIN Products p ON p.Id = i.ProductId
+            WHERE p.Id = @Id AND {visibility} ORDER BY i.SortOrder, i.Id;
+
+            SELECT COUNT(*) FROM ProductReviews r INNER JOIN Products p ON p.Id = r.ProductId
+            WHERE p.Id = @Id AND {visibility};
+
+            SELECT b.Name AS BrandName, c.Name AS CategoryName
+            FROM Products p
+            LEFT JOIN Brands b ON b.Id = p.BrandId
+            LEFT JOIN Categories c ON c.Id = p.CategoryId
+            WHERE p.Id = @Id AND {visibility};
+            """;
+        // The context owns this connection; Dapper borrows it and enlists in its transaction.
+        using var results = await context.Database.GetDbConnection().QueryMultipleAsync(
+            Command(sql, new { Id = id, Browse = scope == ProductReadScope.Browse }, cancellationToken));
+        var product = await results.ReadSingleOrDefaultAsync<ProductRow>();
         if (product is null) return null;
 
-        var variants = Rows(context.VariantRows, scope).Where(row => row.ProductId == id);
-        if (scope == ProductReadScope.Browse) variants = variants.Where(row => row.IsActive);
-        var variantRows = await variants.OrderBy(row => row.Id).ToListAsync(cancellationToken);
-        var links = await Rows(context.VariantImageRows, scope).Where(row => row.ProductId == id).ToListAsync(cancellationToken);
-        var images = await Rows(context.ImageRows, scope).Where(row => row.ProductId == id)
-            .OrderBy(row => row.SortOrder).ThenBy(row => row.Id)
-            .Select(row => new ProductImageDto(row.Id, row.ImageUrl, row.SortOrder, row.IsMain)).ToListAsync(cancellationToken);
-        var reviewCount = await Rows(context.ReviewRows, scope).CountAsync(row => row.ProductId == id, cancellationToken);
-        var brandName = product.BrandId.HasValue
-            ? await context.BrandRows.Where(row => row.Id == product.BrandId).Select(row => row.Name).SingleOrDefaultAsync(cancellationToken) : null;
-        var categoryName = product.CategoryId.HasValue
-            ? await context.CategoryRows.Where(row => row.Id == product.CategoryId).Select(row => row.Name).SingleOrDefaultAsync(cancellationToken) : null;
+        var variantRows = await results.ReadAsync<VariantRow>();
+        var links = (await results.ReadAsync<VariantImageRow>()).ToLookup(link => link.ProductVariantId);
+        var images = (await results.ReadAsync<ProductImageDto>()).ToArray();
+        var reviewCount = await results.ReadSingleAsync<int>();
+        var names = await results.ReadSingleAsync<ProductLookupNames>();
 
         return new(product.Id, product.Name, product.Description, product.SKU, product.BasePrice, product.DiscountPrice,
             product.IsActive, product.IsFeatured, product.AverageRating, reviewCount, Convert.ToBase64String(product.RowVersion),
-            product.BrandId, brandName, product.CategoryId, categoryName, product.CreatedAt, product.UpdatedAt, product.DeletedAt,
+            product.BrandId, names.BrandName, product.CategoryId, names.CategoryName,
+            Utc(product.CreatedAt), Utc(product.UpdatedAt), Utc(product.DeletedAt),
             images, variantRows.Select(row => new ProductVariantDto(row.Id, row.Size, row.Color, row.VariantSKU,
                 row.StockQuantity, row.PriceOverride, row.IsActive,
-                links.Where(link => link.ProductVariantId == row.Id).Select(link => link.ProductImageId).Order().ToArray())).ToArray());
+                links[row.Id].Select(link => link.ProductImageId).Order().ToArray())).ToArray());
     }
 
     public async Task<ProductReviewsDto?> GetReviewsAsync(Guid productId, int page, int pageSize, ProductReadScope scope,
         CancellationToken cancellationToken)
     {
-        var product = await Products(scope).SingleOrDefaultAsync(row => row.Id == productId, cancellationToken);
-        if (product is null) return null;
-        var query = Rows(context.ReviewRows, scope).Where(row => row.ProductId == productId);
-        var count = await query.CountAsync(cancellationToken);
-        var reviews = await query.OrderByDescending(row => row.CreatedAt).ThenBy(row => row.Id)
-            .Skip(checked((page - 1) * pageSize)).Take(pageSize)
-            .Select(row => new ProductReviewDto(row.Id, row.RatingValue, row.Comment, row.CreatedAt,
-                scope == ProductReadScope.Browse ? null : row.UserId)).ToListAsync(cancellationToken);
-        return new(productId, Convert.ToBase64String(product.RowVersion), new(reviews, page, pageSize, count));
+        var visibility = ProductVisibility(scope);
+        var sql = $"""
+            SELECT p.RowVersion FROM Products p WHERE p.Id = @Id AND {visibility};
+
+            SELECT COUNT(*) FROM ProductReviews r INNER JOIN Products p ON p.Id = r.ProductId
+            WHERE p.Id = @Id AND {visibility};
+
+            SELECT r.Id, r.RatingValue AS Rating, r.Comment, r.CreatedAt,
+                   CASE WHEN @Browse = 1 THEN NULL ELSE r.UserId END AS UserId
+            FROM ProductReviews r INNER JOIN Products p ON p.Id = r.ProductId
+            WHERE p.Id = @Id AND {visibility}
+            ORDER BY r.CreatedAt DESC, r.Id
+            OFFSET @Offset ROWS FETCH NEXT @PageSize ROWS ONLY;
+            """;
+        using var results = await context.Database.GetDbConnection().QueryMultipleAsync(
+            Command(sql, new { Id = productId, Browse = scope == ProductReadScope.Browse,
+                Offset = checked((page - 1) * pageSize), PageSize = pageSize }, cancellationToken));
+        var version = await results.ReadSingleOrDefaultAsync<byte[]>();
+        if (version is null) return null;
+        var count = await results.ReadSingleAsync<int>();
+        var reviews = (await results.ReadAsync<ProductReviewDto>())
+            .Select(review => review with { CreatedAt = Utc(review.CreatedAt) }).ToArray();
+        return new(productId, Convert.ToBase64String(version), new(reviews, page, pageSize, count));
     }
 
     public async Task<IReadOnlyList<BrandLookupDto>> ListBrandsAsync(CancellationToken cancellationToken) =>
-        await context.BrandRows.Where(row => row.IsActive).OrderBy(row => row.Name).ThenBy(row => row.Id)
-            .Select(row => new BrandLookupDto(row.Id, row.Name)).ToListAsync(cancellationToken);
+        (await context.Database.GetDbConnection().QueryAsync<BrandLookupDto>(Command(
+            "SELECT Id, Name FROM Brands WHERE IsActive = 1 ORDER BY Name, Id;",
+            null, cancellationToken))).ToArray();
 
     public async Task<IReadOnlyList<CategoryLookupDto>> ListCategoriesAsync(CancellationToken cancellationToken) =>
-        await context.CategoryRows.Where(row => row.IsActive).OrderBy(row => row.Name).ThenBy(row => row.Id)
-            .Select(row => new CategoryLookupDto(row.Id, row.Name, row.ParentCategoryId)).ToListAsync(cancellationToken);
+        (await context.Database.GetDbConnection().QueryAsync<CategoryLookupDto>(Command(
+            "SELECT Id, Name, ParentCategoryId FROM Categories WHERE IsActive = 1 ORDER BY Name, Id;",
+            null, cancellationToken))).ToArray();
+
+    private CommandDefinition Command(string sql, object? parameters, CancellationToken cancellationToken) =>
+        new(sql, parameters, transaction: context.Database.CurrentTransaction?.GetDbTransaction(),
+            commandTimeout: context.Database.GetCommandTimeout(), cancellationToken: cancellationToken);
+
+    // Raw SQL bypasses EF query filters. Keep product visibility explicit for every result set.
+    private static string ProductVisibility(ProductReadScope scope) => scope switch
+    {
+        ProductReadScope.Browse => "p.IsDeleted = 0 AND p.IsActive = 1",
+        ProductReadScope.Admin => "p.IsDeleted = 0",
+        ProductReadScope.Deleted => "p.IsDeleted = 1",
+        _ => throw new ArgumentOutOfRangeException(nameof(scope))
+    };
+
+    private static DateTime Utc(DateTime value) => DateTime.SpecifyKind(value, DateTimeKind.Utc);
+    private static DateTime? Utc(DateTime? value) => value.HasValue ? Utc(value.Value) : null;
+
+    private sealed class ProductLookupNames
+    {
+        public string? BrandName { get; set; }
+        public string? CategoryName { get; set; }
+    }
 
     private IQueryable<ProductRow> Products(ProductReadScope scope)
     {

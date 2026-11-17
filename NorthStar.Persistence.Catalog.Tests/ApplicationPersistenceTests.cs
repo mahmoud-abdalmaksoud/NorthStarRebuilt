@@ -14,6 +14,97 @@ namespace NorthStar.Persistence.Catalog.Tests;
 public sealed class ApplicationPersistenceTests
 {
     [SqlServerFact]
+    public async Task Detail_and_review_reads_preserve_utc_paging_and_missing_product_behavior()
+    {
+        await using var database = await SqlServerTestDatabase.CreateAsync();
+        var product = CatalogTestData.CreateAggregate();
+        product.Activate();
+        await SeedAsync(database, product);
+        await using var provider = database.CreateApplicationProvider();
+        await using var scope = provider.CreateAsyncScope();
+        var reader = scope.ServiceProvider.GetRequiredService<IProductReadRepository>();
+        var context = scope.ServiceProvider.GetRequiredService<CatalogDbContext>();
+        var id = product.Id.Value;
+
+        var details = await reader.GetAsync(id, ProductReadScope.Browse, CancellationToken.None);
+        Assert.NotNull(details);
+        Assert.Equal("North Star", details.BrandName);
+        Assert.Equal("Jackets", details.CategoryName);
+        Assert.Equal(DateTimeKind.Utc, details.CreatedAt.Kind);
+        Assert.NotNull(details.UpdatedAt);
+        Assert.Equal(DateTimeKind.Utc, details.UpdatedAt.Value.Kind);
+        Assert.Null(details.DeletedAt);
+        Assert.Equal(2, details.ReviewCount);
+
+        // Equal timestamps exercise the Id tiebreaker across page boundaries.
+        await context.Database.ExecuteSqlInterpolatedAsync(
+            $"UPDATE ProductReviews SET CreatedAt = {product.CreatedAt} WHERE ProductId = {id}");
+        var first = await reader.GetReviewsAsync(id, 1, 1, ProductReadScope.Browse, CancellationToken.None);
+        var second = await reader.GetReviewsAsync(id, 2, 1, ProductReadScope.Admin, CancellationToken.None);
+        var beyond = await reader.GetReviewsAsync(id, 3, 1, ProductReadScope.Browse, CancellationToken.None);
+        Assert.NotNull(first);
+        Assert.NotNull(second);
+        Assert.NotNull(beyond);
+        Assert.Equal(details.Version, first.Version);
+        Assert.Equal(2, first.Reviews.TotalCount);
+        var firstReview = Assert.Single(first.Reviews.Items);
+        var secondReview = Assert.Single(second.Reviews.Items);
+        Assert.NotEqual(firstReview.Id, secondReview.Id);
+        Assert.Equal(DateTimeKind.Utc, firstReview.CreatedAt.Kind);
+        Assert.Null(firstReview.UserId);
+        Assert.NotNull(secondReview.UserId);
+        Assert.Empty(beyond.Reviews.Items);
+        Assert.Equal(2, beyond.Reviews.TotalCount);
+
+        var missing = Guid.NewGuid();
+        foreach (var readScope in Enum.GetValues<ProductReadScope>())
+        {
+            Assert.Null(await reader.GetAsync(missing, readScope, CancellationToken.None));
+            Assert.Null(await reader.GetReviewsAsync(missing, 1, 10, readScope, CancellationToken.None));
+        }
+        Assert.Null(await reader.GetAsync(id, ProductReadScope.Deleted, CancellationToken.None));
+        Assert.Null(await reader.GetReviewsAsync(id, 1, 10, ProductReadScope.Deleted, CancellationToken.None));
+        Assert.Empty(context.ChangeTracker.Entries());
+        Assert.Equal(System.Data.ConnectionState.Closed, context.Database.GetDbConnection().State);
+    }
+
+    [SqlServerFact]
+    public async Task Lookup_reads_filter_inactive_rows_sort_ties_and_preserve_parent_ids()
+    {
+        await using var database = await SqlServerTestDatabase.CreateAsync();
+        var brands = new[]
+        {
+            Brand.Create(BrandId.New(), BrandName.From("Same")),
+            Brand.Create(BrandId.New(), BrandName.From("Same")),
+            Brand.Create(BrandId.New(), BrandName.From("Hidden"))
+        };
+        brands[2].Deactivate();
+        var parent = Category.Create(CategoryId.New(), CategoryName.From("Same"));
+        var child = Category.Create(CategoryId.New(), CategoryName.From("Same"), parent);
+        var hidden = Category.Create(CategoryId.New(), CategoryName.From("Hidden"));
+        hidden.Deactivate();
+        await using (var context = database.CreateContext())
+        {
+            context.AddRange(brands);
+            context.AddRange(parent, child, hidden);
+            await context.SaveChangesAsync();
+        }
+
+        await using var provider = database.CreateApplicationProvider();
+        await using var scope = provider.CreateAsyncScope();
+        var reader = scope.ServiceProvider.GetRequiredService<IProductReadRepository>();
+        var brandRows = await reader.ListBrandsAsync(CancellationToken.None);
+        var categoryRows = await reader.ListCategoriesAsync(CancellationToken.None);
+        // Use SQL Server's uniqueidentifier ordering rather than Guid.CompareTo.
+        Assert.Equal(brands.Take(2).Select(brand => brand.Id.Value)
+            .OrderBy(id => new System.Data.SqlTypes.SqlGuid(id)), brandRows.Select(row => row.Id));
+        Assert.Equal(new[] { parent.Id.Value, child.Id.Value }
+            .OrderBy(id => new System.Data.SqlTypes.SqlGuid(id)), categoryRows.Select(row => row.Id));
+        Assert.Null(categoryRows.Single(row => row.Id == parent.Id.Value).ParentCategoryId);
+        Assert.Equal(parent.Id.Value, categoryRows.Single(row => row.Id == child.Id.Value).ParentCategoryId);
+    }
+
+    [SqlServerFact]
     public async Task Repositories_share_the_catalog_context_transaction_for_reads_commit_and_rollback()
     {
         await using var database = await SqlServerTestDatabase.CreateAsync();
@@ -33,7 +124,7 @@ public sealed class ApplicationPersistenceTests
         var visible = await reader.GetAsync(product.Id.Value, ProductReadScope.Browse, CancellationToken.None);
         Assert.NotNull(visible);
         Assert.Equal(product.Id.Value, visible.Id);
-        Assert.Single(context.ChangeTracker.Entries()); // Keyless reads add no tracked entities.
+        Assert.Single(context.ChangeTracker.Entries()); // Dapper reads add no tracked entities.
 
         await unit.RollbackAsync(CancellationToken.None);
         Assert.Null(await reader.GetAsync(product.Id.Value, ProductReadScope.Browse, CancellationToken.None));
@@ -140,6 +231,7 @@ public sealed class ApplicationPersistenceTests
         Assert.Equal(0, Success(await sender.Send(new ListAdminProducts(new()))).TotalCount);
         Assert.Equal(1, Success(await sender.Send(new ListDeletedProducts(new()))).TotalCount);
         Assert.Equal(2, Success(await sender.Send(new GetDeletedProduct(id))).Variants.Count);
+        Assert.Equal(DateTimeKind.Utc, Success(await sender.Send(new GetDeletedProduct(id))).DeletedAt!.Value.Kind);
         Assert.Equal(2, Success(await sender.Send(new ListDeletedProductReviews(id))).Reviews.TotalCount);
 
         await using (var inspect = database.CreateContext())

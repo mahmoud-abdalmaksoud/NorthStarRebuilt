@@ -15,6 +15,13 @@ Reads share the current transaction, while only the unit of work saves and commi
 commands. The keyless mappings target the existing tables as read-only sources;
 they add no physical tables or SQL views.
 
+`ProductReadRepository.ListAsync` uses EF Core's keyless mappings for search and paging.
+Detail, review, brand, and category reads use parameterized Dapper SQL on the context's
+connection and current transaction, honoring its configured command timeout and cancellation.
+Detail and review queries batch their result sets into one database round trip per call.
+These SQL queries explicitly enforce product visibility and restore UTC timestamp kinds,
+since EF query filters and value converters do not run for Dapper reads.
+
 ## Registration
 
 Reference this project from the consuming application, then register the context:
