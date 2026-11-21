@@ -290,8 +290,8 @@ public sealed class ApplicationPersistenceTests
         inactive.Deactivate();
         var deleted = CatalogTestData.CreateProduct("ALPINE-DELETED");
         deleted.SoftDelete();
-        var literal = CatalogTestData.CreateProduct("LITERAL");
-        literal.ChangeName(ProductName.From("%Literal"));
+        var literal = CatalogTestData.CreateProduct("PERCENT-MARKER");
+        literal.ChangeName(ProductName.From("%Marker"));
         await using (var context = database.CreateContext())
         {
             context.AddRange(first, second, inactive, deleted, literal, inactiveBrand);

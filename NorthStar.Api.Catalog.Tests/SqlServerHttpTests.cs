@@ -180,7 +180,7 @@ public sealed class SqlServerHttpTests
         var review = ProductReview.Create(ProductReviewId.New(), product.Id, "private-review-author",
             ProductReviewRating.From(5), ProductReviewComment.From("Great"));
         product.AddReview(review);
-        var other = Product.Create(ProductId.New(), ProductName.From("Jacket Red"), ProductDescription.From(""),
+        var other = Product.Create(ProductId.New(), ProductName.From("Crimson Jacket"), ProductDescription.From(""),
             ProductPrice.From(120), ProductSku.From("RED"));
         await using (var context = database.CreateContext())
         {

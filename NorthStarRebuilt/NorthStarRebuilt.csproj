@@ -9,6 +9,7 @@
 
   <ItemGroup>
     <ProjectReference Include="../NorthStar.Api.Catalog/NorthStar.Api.Catalog.csproj" />
+    <ProjectReference Include="../NorthStar.Infrastructure.Auth/NorthStar.Infrastructure.Auth.csproj" />
     <ProjectReference Include="../NorthStar.Infrastructure.Catalog/NorthStar.Infrastructure.Catalog.csproj" />
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.14" />
     <PackageReference Include="Swashbuckle.AspNetCore.SwaggerUI" Version="10.3.1" />

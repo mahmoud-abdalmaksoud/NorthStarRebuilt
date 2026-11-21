@@ -12,6 +12,7 @@ internal sealed class ProductReadRepository(CatalogDbContext context) : IProduct
     public async Task<PagedResult<ProductSummaryDto>> ListAsync(ProductSearch search, ProductReadScope scope,
         bool? isActive, CancellationToken cancellationToken)
     {
+        
         var query = Products(scope);
         string? searchTerm = null;
         if (!string.IsNullOrWhiteSpace(search.Search))
