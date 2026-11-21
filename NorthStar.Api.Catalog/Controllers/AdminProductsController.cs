@@ -1,5 +1,7 @@
 using System.ComponentModel.DataAnnotations;
 using MediatR;
+using Microsoft.AspNetCore.Authorization;
+using NorthStar.Api.Common;
 using Microsoft.AspNetCore.Mvc;
 using NorthStar.Api.Catalog.Contracts;
 using NorthStar.Api.Catalog.Http;
@@ -10,6 +12,7 @@ using NorthStar.Application.Catalog.Products.Queries;
 namespace NorthStar.Api.Catalog.Controllers;
 
 [Route("api/catalog/admin/products")]
+[Authorize(Policy = AuthPolicies.Admin)]
 public sealed class AdminProductsController(ISender sender) : CatalogController
 {
     public const string DetailRoute = "Catalog.Admin.ProductDetails";

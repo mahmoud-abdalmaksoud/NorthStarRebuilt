@@ -5,12 +5,11 @@ The development database is `NorthStarClothingDev` on SQL Server LocalDB
 `NorthStarRebuilt/appsettings.Development.json`; environment variables and user
 secrets can override it. Existing databases are preserved.
 
-From the repository root, initialize the fresh database and start the API:
+From the repository root, initialize the fresh Catalog database:
 
 ```powershell
 sqllocaldb start TestDB
 dotnet run --project NorthStarRebuilt -- --initialize-catalog
-dotnet run --project NorthStarRebuilt --launch-profile http
 ```
 
 If `TestDB` is not installed on another machine, first run `sqllocaldb create TestDB`.
@@ -19,7 +18,17 @@ inserting sample rows. Existing databases created with `EnsureCreated` require
 explicit adoption first; see the [Infrastructure adoption guide](../NorthStar.Infrastructure.Catalog/README.md#adopting-an-existing-database).
 Normal API startup leaves the schema unchanged.
 
-In another terminal, seed through HTTP:
+Apply the Auth migrations and provision an administrator on the same local
+database. Set the development JWT signing key, then start the API.
+[Authentication setup](../NorthStar.Infrastructure.Auth/README.md)
+
+```powershell
+dotnet run --project NorthStarRebuilt --launch-profile http
+```
+
+Sign in as that administrator with `POST /api/auth/login` in Swagger. Set
+`NORTHSTAR_CATALOG_ADMIN_TOKEN` in the seed terminal to the returned access token,
+then seed through HTTP:
 
 ```powershell
 ./scripts/Seed-ClothingCatalog.ps1

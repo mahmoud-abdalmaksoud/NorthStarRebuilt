@@ -2,15 +2,14 @@ using System.Diagnostics;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
-using Microsoft.AspNetCore.Mvc.ModelBinding;
 using Microsoft.AspNetCore.WebUtilities;
-using NorthStar.Application.Catalog.Common;
+using NorthStar.Application.Common;
 
-namespace NorthStar.Api.Catalog.Http;
+namespace NorthStar.Api.Common;
 
 public sealed record ApiError(string Code, string Message, string? Field = null);
 
-public static class CatalogHttpErrors
+public static class ApiHttpErrors
 {
     public static ProblemDetails Create(HttpContext context, int status, IEnumerable<ApiError>? errors = null)
     {
@@ -47,12 +46,17 @@ public static class CatalogHttpErrors
             ContentTypes = { "application/problem+json" }
         };
 
-    public static ObjectResult FromApplication(HttpContext context, IReadOnlyList<Error> errors)
+    public static ObjectResult FromApplication(HttpContext context, IReadOnlyList<Error> errors,
+        int conflictStatus = StatusCodes.Status409Conflict)
     {
         var status = errors.Any(error => error.Kind == ErrorKind.Validation) ? StatusCodes.Status400BadRequest
+            : errors.Any(error => error.Kind == ErrorKind.Unauthorized) ? StatusCodes.Status401Unauthorized
+            : errors.Any(error => error.Kind == ErrorKind.Forbidden) ? StatusCodes.Status403Forbidden
             : errors.Any(error => error.Kind == ErrorKind.NotFound) ? StatusCodes.Status404NotFound
-            : errors.Any(error => error.Code == "catalog.concurrency") ? StatusCodes.Status412PreconditionFailed
-            : StatusCodes.Status409Conflict;
+            : errors.Any(error => error.Kind == ErrorKind.Unavailable) ? StatusCodes.Status503ServiceUnavailable
+            : conflictStatus;
+        if (status == StatusCodes.Status401Unauthorized)
+            context.Response.Headers.WWWAuthenticate = "Bearer";
         return Response(context, status, errors.Select(error => new ApiError(error.Code, error.Message, Field(error.Field))));
     }
 
@@ -65,7 +69,7 @@ public static class CatalogHttpErrors
     private static string? Field(string? field)
     {
         if (string.IsNullOrEmpty(field) || field == "$") return null;
-        if (field == "ExpectedVersion" || field == "If-Match") return "If-Match";
+        if (field == "If-Match") return field;
         if (field.StartsWith("$.", StringComparison.Ordinal)) field = field[2..];
         return string.Join(".", field.Split('.').Select(JsonNamingPolicy.CamelCase.ConvertName));
     }

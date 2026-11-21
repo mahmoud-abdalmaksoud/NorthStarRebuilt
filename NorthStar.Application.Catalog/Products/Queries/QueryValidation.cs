@@ -45,5 +45,5 @@ public abstract class ProductReviewsQueryValidator<T> : AbstractValidator<T> whe
 internal static class QueryResult
 {
     internal static Result<T> Found<T>(T? value) where T : class =>
-        value is null ? Result<T>.Failure(Error.NotFound("Product")) : Result<T>.Success(value);
+        value is null ? Result<T>.Failure(CatalogErrors.NotFound("Product")) : Result<T>.Success(value);
 }

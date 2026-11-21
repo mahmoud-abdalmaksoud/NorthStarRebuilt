@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using NorthStar.Api.Common;
 using NorthStar.Application.Catalog.Common;
 
 namespace NorthStar.Api.Catalog.Http;
@@ -17,7 +18,13 @@ public abstract class CatalogController : ControllerBase
 
     protected IActionResult Respond<T>(Result<T> result, Func<T, string>? version = null)
     {
-        if (!result.IsSuccess) return CatalogHttpErrors.FromApplication(HttpContext, result.Errors);
+        if (!result.IsSuccess)
+        {
+            var errors = result.Errors.Select(error => error.Field == nameof(ExpectedVersion) ? error with { Field = "If-Match" } : error).ToArray();
+            var conflictStatus = errors.Any(error => error.Code == "catalog.concurrency")
+                ? StatusCodes.Status412PreconditionFailed : StatusCodes.Status409Conflict;
+            return ApiHttpErrors.FromApplication(HttpContext, errors, conflictStatus);
+        }
         if (version is not null) SetEtag(version(result.Value));
         return Ok(result.Value);
     }

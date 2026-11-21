@@ -4,4 +4,8 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
   </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../NorthStar.Application.Common/NorthStar.Application.Common.csproj" />
+    <Using Include="NorthStar.Application.Common" />
+  </ItemGroup>
 </Project>

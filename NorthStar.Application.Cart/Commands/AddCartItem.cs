@@ -1,0 +1,53 @@
+using FluentValidation;
+using MediatR;
+using NorthStar.Application.Cart.Abstractions;
+using NorthStar.Application.Catalog.Contracts;
+using ShoppingCart = NorthStar.Domain.Cart.Cart;
+
+namespace NorthStar.Application.Cart.Commands;
+
+public sealed record AddCartItem(string UserId, Guid ProductId, int Quantity, Guid? VariantId = null)
+    : CartRequest<CartMutationResult>(UserId);
+
+public sealed class AddCartItemValidator : CartRequestValidator<AddCartItem, CartMutationResult>
+{
+    public AddCartItemValidator()
+    {
+        RuleFor(request => request.ProductId).NotEmpty();
+        RuleFor(request => request.VariantId).NotEqual(Guid.Empty);
+        RuleFor(request => request.Quantity).GreaterThan(0);
+    }
+}
+
+public sealed class AddCartItemHandler(CartCommandExecutor executor, ICartRepository repository, ICartProductCatalog catalog)
+    : IRequestHandler<AddCartItem, Result<CartMutationResult>>
+{
+    public Task<Result<CartMutationResult>> Handle(AddCartItem request, CancellationToken cancellationToken) =>
+        executor.ExecuteAsync(request.UserId, async cart =>
+        {
+            var existing = cart?.Items.FirstOrDefault(item => item.ProductId == request.ProductId);
+            if (existing is not null && request.VariantId is not null && request.VariantId != existing.VariantId)
+                return Result<CartMutationResult>.Failure(CartErrors.VariantConflict);
+
+            var products = await catalog.GetProductsAsync([request.ProductId], cancellationToken);
+            if (!products.TryGetValue(request.ProductId, out var product))
+                return Result<CartMutationResult>.Failure(CartErrors.ProductNotFound);
+
+            var selection = CartOffers.Select(product, existing?.VariantId ?? request.VariantId,
+                selectAutomatically: existing is null);
+            if (!selection.IsSuccess)
+                return Result<CartMutationResult>.Failure(selection.Errors);
+
+            var offer = selection.Value;
+            var quantity = (long)(existing?.Quantity ?? 0) + request.Quantity;
+            if (quantity > int.MaxValue || !offer.IsAvailable((int)quantity))
+                return Result<CartMutationResult>.Failure(CartErrors.QuantityUnavailable);
+
+            var target = cart ?? ShoppingCart.Create(request.UserId);
+            var item = target.AddProduct(product.Id, offer.VariantId, request.Quantity, offer.UnitPrice);
+            if (cart is null)
+                repository.Add(target);
+
+            return Result<CartMutationResult>.Success(new(target.Id.Value, item.Id.Value));
+        }, cancellationToken);
+}

@@ -1,4 +1,6 @@
 using MediatR;
+using Microsoft.AspNetCore.Authorization;
+using NorthStar.Api.Common;
 using Microsoft.AspNetCore.Mvc;
 using NorthStar.Api.Catalog.Http;
 using NorthStar.Application.Catalog.Products.Commands;
@@ -9,6 +11,7 @@ namespace NorthStar.Api.Catalog.Controllers;
 public sealed record CreateCatalogLookupRequest(string Name);
 
 [Route("api/catalog/admin")]
+[Authorize(Policy = AuthPolicies.Admin)]
 public sealed class AdminCatalogLookupsController(ISender sender) : CatalogController
 {
     [HttpPost("brands")]

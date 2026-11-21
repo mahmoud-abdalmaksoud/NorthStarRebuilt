@@ -1,4 +1,6 @@
 using MediatR;
+using NorthStar.Application.Auth;
+using NorthStar.Application.Auth.Queries;
 using NorthStar.Application.Catalog.Common;
 using NorthStar.Application.Catalog.Products.Queries;
 
@@ -19,6 +21,7 @@ internal sealed class RecordingSender : ISender
         if (Handler is not null) return (TResponse)await Handler(request, cancellationToken);
         object response = request switch
         {
+            GetCurrentUserQuery profile => Result<AuthUser>.Success(new(profile.UserId, "user@example.test", [AuthRoles.Customer])),
             BrowseProducts or ListAdminProducts or ListDeletedProducts =>
                 Result<PagedResult<ProductSummaryDto>>.Success(new([], 1, 20, 0)),
             GetProduct or GetAdminProduct or GetDeletedProduct =>

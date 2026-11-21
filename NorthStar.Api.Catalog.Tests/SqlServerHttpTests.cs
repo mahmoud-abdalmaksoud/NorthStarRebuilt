@@ -20,7 +20,7 @@ public sealed class SqlServerHttpTests
     {
         await using var database = await SqlServerTestDatabase.CreateAsync();
         await using var factory = new CatalogApiFactory(database.ConnectionString);
-        using var client = factory.CreateClient();
+        using var client = factory.CreateAdminClient();
         using var created = await client.PostAsJsonAsync(Admin, new { name = "Jacket", sku = "HTTP-JACKET", basePrice = 100m });
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
         var receipt = await Receipt(created);
@@ -189,7 +189,7 @@ public sealed class SqlServerHttpTests
         }
 
         await using var factory = new CatalogApiFactory(database.ConnectionString);
-        using var client = factory.CreateClient();
+        using var client = factory.CreateAdminClient();
         var page = await client.GetFromJsonAsync<PagedResult<ProductSummaryDto>>("/api/catalog/products?search=jacket&pageSize=1&sort=name&descending=false");
         Assert.Equal(2, page!.TotalCount);
         Assert.Equal("Jacket Blue", Assert.Single(page.Items).Name);

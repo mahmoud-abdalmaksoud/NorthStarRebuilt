@@ -4,7 +4,7 @@ This .NET 10 class library exposes the existing Catalog application through MVC
 controllers. `NorthStarRebuilt` remains the only executable host.
 
 Controllers map HTTP contracts and dispatch through `ISender.Send`, including
-the application validation pipeline. They reference the application project only.
+the application validation pipeline. They use the shared API error format.
 Commands use the write repository and unit of work; queries use the read repository.
 All repositories share one scoped `CatalogDbContext`. No controller uses EF Core,
 opens transactions, or saves changes.
@@ -23,6 +23,7 @@ dotnet run --project NorthStarRebuilt --launch-profile http
 Alternatively set `ConnectionStrings__Catalog` in the process environment.
 Startup fails clearly if the setting is missing or lacks a server/database.
 Registration validates configuration without opening a connection.
+Configure `Jwt:SecretKey` before starting the host. [Authentication setup](../NorthStar.Infrastructure.Auth/README.md)
 
 The host registers `AddCatalogApplication()`, `AddCatalogInfrastructure(configuration)`,
 and `AddControllers().AddCatalogApi()`, then calls `MapControllers()`.
@@ -41,9 +42,9 @@ SQL connectivity and matching migration history. They return plain text status o
 
 ## Routes
 
-The following prefixes keep visibility explicit. Admin route names do not provide
-access control. Authentication, authorization, permissions, and user-audit stamping
-are deliberately deferred in this change.
+Public browsing and lookup routes accept anonymous requests. Routes under
+`/api/catalog/admin` require a JWT for an account with the `Admin` role.
+Sign in through [the Auth API](../NorthStar.Api.Auth/README.md) to obtain the token.
 
 | Method | Route | Behavior |
 | --- | --- | --- |

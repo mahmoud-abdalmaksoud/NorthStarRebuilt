@@ -1,5 +1,4 @@
 using Microsoft.AspNetCore.Identity;
-using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using NorthStar.Application.Auth;
 
@@ -25,22 +24,9 @@ public sealed class AuthProvisioning(AuthDbContext database, UserManager<Identit
         if (!await roles.RoleExistsAsync(AuthRoles.Admin))
             throw new InvalidOperationException("Provision the built-in roles before creating an administrator.");
 
-        await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
-        var user = new IdentityUser { Email = email };
-        user.UserName = user.Id;
-
-        try
-        {
-            RequireSuccess(await users.CreateAsync(user, password), "Administrator creation");
-        }
-        catch (DbUpdateException exception) when (IsUniqueViolation(exception))
-        {
-            throw new InvalidOperationException("An account already uses this email address.");
-        }
-
-        cancellationToken.ThrowIfCancellationRequested();
-        RequireSuccess(await users.AddToRoleAsync(user, AuthRoles.Admin), "Administrator role assignment");
-        await transaction.CommitAsync(cancellationToken);
+        var user = IdentityAccountCreation.NewUser(email);
+        var result = await IdentityAccountCreation.CreateWithRoleAsync(database, users, user, password, AuthRoles.Admin, cancellationToken);
+        RequireSuccess(result, "Administrator creation");
     }
 
     private async Task EnsureRoleAsync(string name, CancellationToken cancellationToken)
@@ -55,7 +41,7 @@ public sealed class AuthProvisioning(AuthDbContext database, UserManager<Identit
             if (result.Succeeded || await roles.RoleExistsAsync(name)) return;
             RequireSuccess(result, "Built-in role creation");
         }
-        catch (DbUpdateException exception) when (IsUniqueViolation(exception))
+        catch (DbUpdateException exception) when (IdentityAccountCreation.IsUniqueViolation(exception))
         {
             // Another deployment process can commit the same role after the existence check.
             database.Entry(role).State = EntityState.Detached;
@@ -69,7 +55,4 @@ public sealed class AuthProvisioning(AuthDbContext database, UserManager<Identit
         if (!result.Succeeded)
             throw new InvalidOperationException($"{operation} failed ({string.Join(", ", result.Errors.Select(error => error.Code))}).");
     }
-
-    private static bool IsUniqueViolation(DbUpdateException exception) =>
-        exception.InnerException is SqlException { Number: 2601 or 2627 };
 }

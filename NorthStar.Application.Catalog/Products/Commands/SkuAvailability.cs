@@ -28,5 +28,5 @@ public sealed class SkuAvailability(IProductWriteRepository repository)
 internal static class CommandResult
 {
     internal static Result<Guid?> Ok(Guid? resourceId = null) => Result<Guid?>.Success(resourceId);
-    internal static Result<Guid?> Missing(string resource) => Result<Guid?>.Failure(Error.NotFound(resource));
+    internal static Result<Guid?> Missing(string resource) => Result<Guid?>.Failure(CatalogErrors.NotFound(resource));
 }

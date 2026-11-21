@@ -73,7 +73,7 @@ public sealed class HttpContractTests
     {
         var sender = new RecordingSender();
         await using var factory = new CatalogApiFactory(sender: sender);
-        using var client = factory.CreateClient();
+        using var client = path.StartsWith("/api/catalog/admin", StringComparison.Ordinal) ? factory.CreateAdminClient() : factory.CreateClient();
         using var request = new HttpRequestMessage(new HttpMethod(method), path);
         if (body is not null) request.Content = JsonContent.Create(body);
         if (method != "GET" && !(method == "POST" && path == Admin))
@@ -103,7 +103,7 @@ public sealed class HttpContractTests
     {
         var sender = new RecordingSender();
         await using var factory = new CatalogApiFactory(sender: sender);
-        using var client = factory.CreateClient();
+        using var client = factory.CreateAdminClient();
         using var request = new HttpRequestMessage(HttpMethod.Put, Product)
         {
             Content = new StringContent("{invalid", Encoding.UTF8, "application/json")
@@ -119,7 +119,7 @@ public sealed class HttpContractTests
     {
         var sender = new RecordingSender();
         await using var factory = new CatalogApiFactory(sender: sender);
-        using var client = factory.CreateClient();
+        using var client = factory.CreateAdminClient();
         using var request = new HttpRequestMessage(HttpMethod.Delete, Product);
         request.Headers.TryAddWithoutValidation("If-Match", ["\"AAAAAAAAAAE=\"", "\"AAAAAAAAAAI=\""]);
         using var response = await client.SendAsync(request);
@@ -139,7 +139,7 @@ public sealed class HttpContractTests
             Handler = (_, _) => Task.FromResult<object>(Result<ProductMutationResult>.Failure(new Error(code, "Rejected", kind, "SKU")))
         };
         await using var factory = new CatalogApiFactory(sender: sender);
-        using var client = factory.CreateClient();
+        using var client = factory.CreateAdminClient();
         using var request = new HttpRequestMessage(HttpMethod.Delete, Product);
         request.Headers.TryAddWithoutValidation("If-Match", "\"" + Version + "\"");
         using var response = await client.SendAsync(request);
@@ -161,7 +161,7 @@ public sealed class HttpContractTests
     {
         var sender = new RecordingSender();
         await using var factory = new CatalogApiFactory(sender: sender);
-        using var client = factory.CreateClient();
+        using var client = path.StartsWith("/api/catalog/admin", StringComparison.Ordinal) ? factory.CreateAdminClient() : factory.CreateClient();
         using var request = new HttpRequestMessage(new HttpMethod(method), path);
         if (body is not null) request.Content = new StringContent(body, Encoding.UTF8, "application/json");
         request.Headers.TryAddWithoutValidation("If-Match", "\"" + Version + "\"");
@@ -175,7 +175,7 @@ public sealed class HttpContractTests
     {
         var sender = new RecordingSender { Handler = (_, _) => throw new InvalidOperationException("secret SQL connection details") };
         await using var factory = new CatalogApiFactory(sender: sender, environment: "Development");
-        using var client = factory.CreateClient();
+        using var client = factory.CreateAdminClient();
         using var response = await client.GetAsync(Product);
         await AssertProblem(response, 500);
         var body = await response.Content.ReadAsStringAsync();
@@ -199,7 +199,7 @@ public sealed class HttpContractTests
             }
         };
         await using var factory = new CatalogApiFactory(sender: sender);
-        using var client = factory.CreateClient();
+        using var client = factory.CreateAdminClient();
         using var cancellation = new CancellationTokenSource();
         var response = client.GetAsync(Product, cancellation.Token);
         await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
@@ -232,7 +232,7 @@ public sealed class HttpContractTests
     {
         var sender = new RecordingSender();
         await using var factory = new CatalogApiFactory(sender: sender);
-        using var client = factory.CreateClient();
+        using var client = factory.CreateAdminClient();
         using var unsupportedMethod = await client.PostAsync("/api/catalog/products", null);
         await AssertProblem(unsupportedMethod, 405);
         using var unsupportedContent = await client.PostAsync(Admin, new StringContent("not JSON"));

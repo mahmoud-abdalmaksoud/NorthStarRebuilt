@@ -51,7 +51,7 @@ public sealed class ProductCommandExecutor(IProductWriteRepository repository, I
             if (product is null)
             {
                 await unitOfWork.RollbackAsync(CancellationToken.None);
-                return Result<ProductMutationResult>.Failure(Error.NotFound("Product"));
+                return Result<ProductMutationResult>.Failure(CatalogErrors.NotFound("Product"));
             }
 
             var version = Convert.FromBase64String(expectedVersion);

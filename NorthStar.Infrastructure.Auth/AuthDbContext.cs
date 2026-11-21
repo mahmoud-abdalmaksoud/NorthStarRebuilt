@@ -1,12 +1,16 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using NorthStar.Infrastructure.Auth.Tokens;
 
 namespace NorthStar.Infrastructure.Auth;
 
 public sealed class AuthDbContext(DbContextOptions<AuthDbContext> options) : IdentityDbContext<IdentityUser>(options)
 {
     private const int KeyLength = 128;
+
+    internal DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
+    internal DbSet<RefreshTokenFamily> RefreshTokenFamilies => Set<RefreshTokenFamily>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -30,5 +34,6 @@ public sealed class AuthDbContext(DbContextOptions<AuthDbContext> options) : Ide
             token.Property(entity => entity.LoginProvider).HasMaxLength(KeyLength);
             token.Property(entity => entity.Name).HasMaxLength(KeyLength);
         });
+        RefreshTokenConfiguration.Configure(builder);
     }
 }

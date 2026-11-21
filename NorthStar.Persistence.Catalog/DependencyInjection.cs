@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.Extensions.DependencyInjection;
 using NorthStar.Application.Catalog.Abstractions;
+using NorthStar.Application.Catalog.Contracts;
 using NorthStar.Persistence.Catalog.Application;
 using NorthStar.Persistence.Catalog.ReadModel;
 
@@ -26,6 +27,7 @@ public static class DependencyInjection
         services.AddScoped<IProductWriteRepository, ProductWriteRepository>();
         services.AddScoped<ICatalogUnitOfWork, CatalogUnitOfWork>();
         services.AddScoped<IProductReadRepository, ProductReadRepository>();
+        services.AddScoped<ICartProductCatalog, CartProductCatalog>();
         return services;
     }
 }

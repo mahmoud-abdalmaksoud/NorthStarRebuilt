@@ -267,5 +267,5 @@ public sealed class CommandTests
         Assert.Equal(ErrorKind.Validation, Assert.Single(result.Errors).Kind);
     }
 
-    private sealed record Probe(string Value);
+    private sealed record Probe(string Value) : ICommand<string>;
 }

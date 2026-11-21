@@ -1,11 +1,16 @@
 using FluentValidation;
 using MediatR;
 
-namespace NorthStar.Application.Catalog.Common;
+namespace NorthStar.Application.Common;
+
+public interface IValidatedRequest
+{
+    string ValidationErrorCode { get; }
+}
 
 public sealed class ValidationBehavior<TRequest, TResponse>(IEnumerable<IValidator<TRequest>> validators)
     : IPipelineBehavior<TRequest, TResponse>
-    where TRequest : notnull
+    where TRequest : IValidatedRequest
     where TResponse : IApplicationResult<TResponse>
 {
     public async Task<TResponse> Handle(TRequest request, RequestHandlerDelegate<TResponse> next, CancellationToken cancellationToken)
@@ -16,7 +21,7 @@ public sealed class ValidationBehavior<TRequest, TResponse>(IEnumerable<IValidat
         {
             var result = await validator.ValidateAsync(request, cancellationToken);
             errors.AddRange(result.Errors.Select(failure =>
-                new Error("catalog.validation", failure.ErrorMessage, ErrorKind.Validation, failure.PropertyName)));
+                new Error(request.ValidationErrorCode, failure.ErrorMessage, ErrorKind.Validation, failure.PropertyName)));
         }
 
         return errors.Count > 0 ? TResponse.Failure(errors) : await next(cancellationToken);

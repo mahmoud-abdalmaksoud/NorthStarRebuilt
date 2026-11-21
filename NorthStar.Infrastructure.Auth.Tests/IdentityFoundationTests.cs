@@ -30,7 +30,9 @@ public sealed class IdentityFoundationTests
         Assert.Contains(userType.GetIndexes(), index => index.IsUnique &&
             index.Properties.Single().Name == nameof(IdentityUser.NormalizedEmail));
         Assert.False(database.Database.HasPendingModelChanges());
-        Assert.Single(database.Database.GetMigrations());
+        Assert.Collection(database.Database.GetMigrations(),
+            migration => Assert.EndsWith("_InitialAuth", migration, StringComparison.Ordinal),
+            migration => Assert.EndsWith("_AddRefreshTokens", migration, StringComparison.Ordinal));
         var deployment = database.GetService<IMigrator>().GenerateScript(options: MigrationsSqlGenerationOptions.Idempotent);
         Assert.Contains("[dbo].[__AuthMigrationsHistory]", deployment);
         Assert.DoesNotContain("[Products]", deployment);
@@ -142,7 +144,7 @@ public sealed class IdentityFoundationTests
         return new ServiceCollection()
             .AddLogging()
             .AddCatalogInfrastructure(configuration)
-            .AddAuthInfrastructure(connectionString)
+            .AddAuthInfrastructure(connectionString, configuration)
             .BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
     }
 }

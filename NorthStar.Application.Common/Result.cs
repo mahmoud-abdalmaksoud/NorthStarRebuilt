@@ -1,10 +1,9 @@
-namespace NorthStar.Application.Catalog.Common;
+namespace NorthStar.Application.Common;
 
-public enum ErrorKind { Validation, NotFound, Conflict }
+public enum ErrorKind { Validation, NotFound, Conflict, Unauthorized, Forbidden, Unavailable }
 
 public sealed record Error(string Code, string Message, ErrorKind Kind, string? Field = null)
 {
-    public static Error NotFound(string resource) => new("catalog.not_found", $"{resource} was not found.", ErrorKind.NotFound);
     public static Error Conflict(string code, string message, string? field = null) => new(code, message, ErrorKind.Conflict, field);
 }
 

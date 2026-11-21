@@ -1,7 +1,17 @@
 <Solution>
+  <Project Path="NorthStar.Api.Common/NorthStar.Api.Common.csproj" />
+  <Project Path="NorthStar.Application.Common/NorthStar.Application.Common.csproj" />
   <Folder Name="/Auth/">
+    <Project Path="NorthStar.Api.Auth/NorthStar.Api.Auth.csproj" />
     <Project Path="NorthStar.Application.Auth/NorthStar.Application.Auth.csproj" />
     <Project Path="NorthStar.Infrastructure.Auth/NorthStar.Infrastructure.Auth.csproj" />
+  </Folder>
+  <Folder Name="/Cart/">
+    <Project Path="NorthStar.Api.Cart/NorthStar.Api.Cart.csproj" />
+    <Project Path="NorthStar.Application.Cart/NorthStar.Application.Cart.csproj" />
+    <Project Path="NorthStar.Domain.Cart/NorthStar.Domain.Cart.csproj" />
+    <Project Path="NorthStar.Infrastructure.Cart/NorthStar.Infrastructure.Cart.csproj" />
+    <Project Path="NorthStar.Persistence.Cart/NorthStar.Persistence.Cart.csproj" />
   </Folder>
   <Folder Name="/Catalog/">
     <Project Path="NorthStar.Api.Catalog/NorthStar.Api.Catalog.csproj" />
@@ -12,9 +22,13 @@
   </Folder>
   <Project Path="NorthStar.Api.Catalog.Tests/NorthStar.Api.Catalog.Tests.csproj" />
   <Project Path="NorthStar.Application.Catalog.Tests/NorthStar.Application.Catalog.Tests.csproj" />
+  <Project Path="NorthStar.Application.Auth.Tests/NorthStar.Application.Auth.Tests.csproj" />
+  <Project Path="NorthStar.Application.Cart.Tests/NorthStar.Application.Cart.Tests.csproj" />
+  <Project Path="NorthStar.Domain.Cart.Tests/NorthStar.Domain.Cart.Tests.csproj" />
   <Project Path="NorthStar.Domain.Products.Tests/NorthStar.Domain.Products.Tests.csproj" />
   <Project Path="NorthStar.Persistence.Catalog.Tests/NorthStar.Persistence.Catalog.Tests.csproj" />
   <Project Path="NorthStar.Infrastructure.Catalog.Tests/NorthStar.Infrastructure.Catalog.Tests.csproj" />
   <Project Path="NorthStar.Infrastructure.Auth.Tests/NorthStar.Infrastructure.Auth.Tests.csproj" />
+  <Project Path="NorthStar.Integration.Cart.Tests/NorthStar.Integration.Cart.Tests.csproj" />
   <Project Path="NorthStarRebuilt/NorthStarRebuilt.csproj" />
 </Solution>

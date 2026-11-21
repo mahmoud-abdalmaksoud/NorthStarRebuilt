@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.Net.Http.Headers;
+using NorthStar.Api.Common;
 using NorthStar.Application.Catalog.Products.Commands;
 
 namespace NorthStar.Api.Catalog.Http;
@@ -15,7 +16,7 @@ public sealed class ProductVersionAttribute : ProductEtagAttribute, IAsyncResour
         var values = context.HttpContext.Request.Headers.IfMatch;
         if (values.Count == 0 || values.Count == 1 && string.IsNullOrWhiteSpace(values[0]))
         {
-            context.Result = CatalogHttpErrors.Response(context.HttpContext, StatusCodes.Status428PreconditionRequired,
+            context.Result = ApiHttpErrors.Response(context.HttpContext, StatusCodes.Status428PreconditionRequired,
                 [new("http.if_match_required", "If-Match is required for this operation.", "If-Match")]);
             return;
         }
@@ -24,7 +25,7 @@ public sealed class ProductVersionAttribute : ProductEtagAttribute, IAsyncResour
             tag.IsWeak || tag.Tag == "*" || tag.Tag.Value is not { Length: >= 2 } text ||
             !ProductInput.ValidVersion(text[1..^1]))
         {
-            context.Result = CatalogHttpErrors.Response(context.HttpContext, StatusCodes.Status400BadRequest,
+            context.Result = ApiHttpErrors.Response(context.HttpContext, StatusCodes.Status400BadRequest,
                 [new("http.invalid_if_match", "If-Match must contain one quoted strong ETag with an 8-byte Base64 product version.", "If-Match")]);
             return;
         }

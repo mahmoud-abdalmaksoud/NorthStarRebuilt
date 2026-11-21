@@ -1,6 +1,7 @@
 [CmdletBinding()]
 param(
     [uri]$BaseUri = 'http://localhost:5212',
+    [string]$AdminToken = $env:NORTHSTAR_CATALOG_ADMIN_TOKEN,
     [switch]$VerifyImageUrls
 )
 
@@ -9,17 +10,25 @@ Set-StrictMode -Version Latest
 if (!$BaseUri.IsLoopback -or $BaseUri.Scheme -notin @('http', 'https')) {
     throw 'This development seed requires a local HTTP(S) API.'
 }
+if ([string]::IsNullOrWhiteSpace($AdminToken)) {
+    throw 'Set NORTHSTAR_CATALOG_ADMIN_TOKEN to an Admin access token from this API.'
+}
 $root = $BaseUri.AbsoluteUri.TrimEnd('/')
 $script:Mutations = 0
 
 function Invoke-Catalog {
     param([string]$Method, [string]$Path, $Body = $null, [string]$Version = '')
     $request = @{ Method = $Method; Uri = "$root$Path"; TimeoutSec = 60; ErrorAction = 'Stop' }
+    $headers = @{}
+    if ($Path.StartsWith('/api/catalog/admin', [StringComparison]::Ordinal)) {
+        $headers.Authorization = 'Bearer ' + $AdminToken.Trim()
+    }
     if ($null -ne $Body) {
         $request.Body = ConvertTo-Json -InputObject $Body -Depth 10 -Compress
         $request.ContentType = 'application/json; charset=utf-8'
     }
-    if ($Version) { $request.Headers = @{ 'If-Match' = '"' + $Version + '"' } }
+    if ($Version) { $headers['If-Match'] = '"' + $Version + '"' }
+    if ($headers.Count -gt 0) { $request.Headers = $headers }
     try {
         $response = Invoke-RestMethod @request
         if ($Method -ne 'GET') { $script:Mutations++ }

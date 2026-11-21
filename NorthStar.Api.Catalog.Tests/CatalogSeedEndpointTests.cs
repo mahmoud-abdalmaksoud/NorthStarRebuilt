@@ -15,7 +15,7 @@ public sealed class CatalogSeedEndpointTests
     {
         await using var database = await SqlServerTestDatabase.CreateAsync();
         await using var factory = new CatalogApiFactory(database.ConnectionString);
-        using var client = factory.CreateClient();
+        using var client = factory.CreateAdminClient();
 
         foreach (var kind in new[] { "brands", "categories" })
         {

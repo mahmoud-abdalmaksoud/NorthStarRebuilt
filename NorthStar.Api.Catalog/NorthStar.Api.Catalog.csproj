@@ -6,6 +6,8 @@
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <ProjectReference Include="../NorthStar.Api.Common/NorthStar.Api.Common.csproj" />
     <ProjectReference Include="../NorthStar.Application.Catalog/NorthStar.Application.Catalog.csproj" />
+    <Using Include="NorthStar.Application.Common" />
   </ItemGroup>
 </Project>

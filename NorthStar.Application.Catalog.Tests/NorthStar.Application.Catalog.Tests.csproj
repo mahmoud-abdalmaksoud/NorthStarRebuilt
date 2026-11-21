@@ -15,5 +15,6 @@
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
     <ProjectReference Include="../NorthStar.Application.Catalog/NorthStar.Application.Catalog.csproj" />
+    <Using Include="NorthStar.Application.Common" />
   </ItemGroup>
 </Project>

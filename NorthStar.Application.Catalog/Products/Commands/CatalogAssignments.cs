@@ -18,7 +18,7 @@ public sealed class CatalogAssignments(IProductWriteRepository repository)
         {
             brand = current?.Brand?.Id.Value == brandId ? current.Brand :
                 await repository.FindBrandAsync(BrandId.From(brandId.Value), cancellationToken);
-            if (brand is null) return Result<CatalogSelection>.Failure(Error.NotFound("Brand"));
+            if (brand is null) return Result<CatalogSelection>.Failure(CatalogErrors.NotFound("Brand"));
             if (!brand.IsActive && current?.Brand?.Id != brand.Id)
                 return Result<CatalogSelection>.Failure(Error.Conflict("catalog.brand_inactive", "The selected brand is inactive.", "BrandId"));
         }
@@ -27,7 +27,7 @@ public sealed class CatalogAssignments(IProductWriteRepository repository)
         {
             category = current?.Category?.Id.Value == categoryId ? current.Category :
                 await repository.FindCategoryAsync(CategoryId.From(categoryId.Value), cancellationToken);
-            if (category is null) return Result<CatalogSelection>.Failure(Error.NotFound("Category"));
+            if (category is null) return Result<CatalogSelection>.Failure(CatalogErrors.NotFound("Category"));
             if (!category.IsActive && current?.Category?.Id != category.Id)
                 return Result<CatalogSelection>.Failure(Error.Conflict("catalog.category_inactive", "The selected category is inactive.", "CategoryId"));
         }

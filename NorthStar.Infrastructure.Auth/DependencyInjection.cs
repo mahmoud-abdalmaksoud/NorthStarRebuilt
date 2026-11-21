@@ -1,16 +1,25 @@
 using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using NorthStar.Application.Auth.Abstractions;
+using NorthStar.Infrastructure.Auth.OAuth;
+using NorthStar.Infrastructure.Auth.Tokens;
 
 namespace NorthStar.Infrastructure.Auth;
 
 public static class DependencyInjection
 {
-    public static IServiceCollection AddAuthInfrastructure(this IServiceCollection services, string? connectionString)
+    public static IServiceCollection AddAuthInfrastructure(this IServiceCollection services, string? connectionString, IConfiguration configuration)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
 
         services.AddDbContext<AuthDbContext>(options => ConfigureDatabase(options, connectionString));
+        services.AddAuthentication();
+        services.AddDataProtection().SetApplicationName("NorthStar.Auth");
+        services.Configure<DataProtectionTokenProviderOptions>(options => options.TokenLifespan = TimeSpan.FromHours(1));
         services.AddIdentityCore<IdentityUser>(options =>
             {
                 options.User.RequireUniqueEmail = true;
@@ -24,11 +33,45 @@ public static class DependencyInjection
                 options.Lockout.DefaultLockoutTimeSpan = TimeSpan.FromMinutes(15);
             })
             .AddRoles<IdentityRole>()
-            .AddEntityFrameworkStores<AuthDbContext>();
+            .AddEntityFrameworkStores<AuthDbContext>()
+            .AddSignInManager()
+            .AddDefaultTokenProviders();
         services.AddScoped<AuthProvisioning>();
+        services.AddScoped<IAuthAccounts, IdentityAccounts>();
+        services.AddOptions<GoogleOAuthOptions>()
+            .Bind(configuration.GetSection(GoogleOAuthOptions.SectionName))
+            .Validate(options => options.IsValid(), "Set Authentication:Google:ClientId, ClientSecret, and ClientOrigin together. ClientOrigin must be an HTTPS origin or an HTTP loopback origin.")
+            .ValidateOnStart();
+        services.AddHttpClient<IExternalOAuthProvider, GoogleOAuthProvider>(client => client.Timeout = TimeSpan.FromSeconds(10))
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+        services.TryAddScoped<IPasswordResetEmailSender, UnavailablePasswordResetEmailSender>();
+        services.AddOptions<RefreshTokenOptions>()
+            .Bind(configuration.GetSection(RefreshTokenOptions.SectionName))
+            .Validate(options => options.LifetimeDays is >= 1 and <= 90, "RefreshTokens:LifetimeDays must be between 1 and 90.")
+            .ValidateOnStart();
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddScoped<IRefreshTokenService, RefreshTokenService>();
+        return services;
+    }
+
+    public static IServiceCollection AddAccessTokenIssuance(this IServiceCollection services, IConfiguration configuration)
+    {
+        services.AddOptions<JwtOptions>()
+            .Bind(configuration.GetSection(JwtOptions.SectionName))
+            .Validate(options => IsConfiguredName(options.Issuer), "Jwt:Issuer must be set without surrounding whitespace.")
+            .Validate(options => IsConfiguredName(options.Audience), "Jwt:Audience must be set without surrounding whitespace.")
+            .Validate(options => options.HasValidSigningKey(), "Jwt:SecretKey must contain at least 32 bytes encoded as Base64.")
+            .Validate(options => options.AccessTokenExpirationMinutes is >= 1 and <= 60,
+                "Jwt:AccessTokenExpirationMinutes must be between 1 and 60.")
+            .ValidateOnStart();
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddSingleton<IAccessTokenIssuer, JwtAccessTokenIssuer>();
         return services;
     }
 
     internal static void ConfigureDatabase(DbContextOptionsBuilder options, string connectionString) =>
         options.UseSqlServer(connectionString, sql => sql.MigrationsHistoryTable("__AuthMigrationsHistory", "dbo"));
+
+    private static bool IsConfiguredName(string value) =>
+        !string.IsNullOrWhiteSpace(value) && value.Length == value.Trim().Length;
 }
