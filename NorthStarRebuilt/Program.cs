@@ -2,14 +2,18 @@ using NorthStar.Api.Auth;
 using NorthStar.Api.Cart;
 using NorthStar.Api.Catalog;
 using NorthStar.Api.Common;
+using NorthStar.Api.Wishlist;
 using NorthStar.Application.Auth;
 using NorthStar.Application.Cart;
 using NorthStar.Application.Catalog;
+using NorthStar.Application.Wishlist;
 using NorthStar.Infrastructure.Auth;
 using NorthStar.Infrastructure.Cart;
 using NorthStar.Infrastructure.Catalog;
+using NorthStar.Infrastructure.Wishlist;
 using NorthStar.Persistence.Cart;
 using NorthStar.Persistence.Catalog;
+using NorthStar.Persistence.Wishlist;
 using NorthStarRebuilt.Authentication;
 using NorthStarRebuilt.Http;
 using Microsoft.EntityFrameworkCore;
@@ -23,9 +27,11 @@ public class Program
     {
         const string InitializeCatalog = "--initialize-catalog";
         const string InitializeCart = "--initialize-cart";
+        const string InitializeWishlist = "--initialize-wishlist";
         const string ProvisionRoles = "--provision-auth-roles";
         const string ProvisionAdmin = "--provision-auth-admin";
-        var commands = args.Where(arg => arg is InitializeCatalog or InitializeCart or ProvisionRoles or ProvisionAdmin).ToArray();
+        var commands = args.Where(arg => arg is InitializeCatalog or InitializeCart or InitializeWishlist
+            or ProvisionRoles or ProvisionAdmin).ToArray();
         if (commands.Length > 1)
             throw new InvalidOperationException("Run one provisioning or initialization command at a time.");
 
@@ -34,12 +40,14 @@ public class Program
         builder.Services.AddCatalogApplication();
         builder.Services.AddAuthApplication();
         builder.Services.AddCartApplication();
+        builder.Services.AddWishlistApplication(builder.Configuration.GetValue("Wishlist:MaxItems", WishlistOptions.DefaultMaxItems));
         builder.Services.AddCatalogInfrastructure(builder.Configuration);
         var connectionString = builder.Configuration.GetConnectionString("Catalog")!;
         builder.Services.AddAuthInfrastructure(connectionString, builder.Configuration);
         builder.Services.AddCartInfrastructure(connectionString);
+        builder.Services.AddWishlistInfrastructure(connectionString);
         builder.Services.AddApiAuthentication(builder.Configuration);
-        builder.Services.AddControllers().AddCatalogApi().AddAuthApi().AddCartApi().ConfigureApiBehaviorOptions(options =>
+        builder.Services.AddControllers().AddCatalogApi().AddAuthApi().AddCartApi().AddWishlistApi().ConfigureApiBehaviorOptions(options =>
             options.InvalidModelStateResponseFactory = ApiHttpErrors.FromModelState);
         builder.Services.AddProblemDetails(options =>
             options.CustomizeProblemDetails = context => ApiHttpErrors.Enrich(context.HttpContext, context.ProblemDetails));
@@ -68,6 +76,16 @@ public class Program
             var database = scope.ServiceProvider.GetRequiredService<CartDbContext>();
             await database.Database.MigrateAsync();
             Console.WriteLine("Cart migrations applied.");
+            return;
+        }
+        if (command == InitializeWishlist)
+        {
+            if (!app.Environment.IsDevelopment())
+                throw new InvalidOperationException("Wishlist initialization is only available in Development.");
+            await using var scope = app.Services.CreateAsyncScope();
+            var database = scope.ServiceProvider.GetRequiredService<WishlistDbContext>();
+            await database.Database.MigrateAsync();
+            Console.WriteLine("Wishlist migrations applied.");
             return;
         }
         if (command is ProvisionRoles or ProvisionAdmin)
@@ -108,7 +126,7 @@ public class Program
         app.UseAuthentication();
         app.UseAuthorization();
         app.UseRateLimiter();
-        app.MapGet("/", () => "Hello World!");
+        app.MapGet("/", () => Results.Redirect("/swagger/index.html"));
         app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false });
         app.MapHealthChecks("/health/ready", new HealthCheckOptions
         {

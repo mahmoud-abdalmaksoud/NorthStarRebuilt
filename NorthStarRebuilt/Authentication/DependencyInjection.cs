@@ -21,6 +21,7 @@ internal static class DependencyInjection
             if (!string.IsNullOrEmpty(oauthOrigin)) policy.WithOrigins(oauthOrigin);
             policy.WithMethods(HttpMethods.Post).WithHeaders("Content-Type", "X-Requested-With");
         }));
+
         services.AddAccessTokenIssuance(configuration);
         services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
         services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
