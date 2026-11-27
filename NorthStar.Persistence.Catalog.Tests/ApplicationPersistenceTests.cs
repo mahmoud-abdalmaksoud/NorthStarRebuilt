@@ -281,11 +281,13 @@ public sealed class ApplicationPersistenceTests
         var first = CatalogTestData.CreateProduct("ALPHA");
         first.ChangeName(ProductName.From("Atlas"));
         first.AssignCategory(parent);
+        first.AddReview(ProductReview.Create(ProductReviewId.New(), first.Id, "first-reviewer", ProductReviewRating.From(3), default));
         var second = CatalogTestData.CreateProduct("BETA");
         second.ChangeName(ProductName.From("Alpine"));
         second.AssignBrand(brand);
         second.AssignCategory(child);
         second.SetFeatured(true);
+        second.AddReview(ProductReview.Create(ProductReviewId.New(), second.Id, "second-reviewer", ProductReviewRating.From(5), default));
         var inactive = CatalogTestData.CreateProduct("ALPINE-INACTIVE");
         inactive.Deactivate();
         var deleted = CatalogTestData.CreateProduct("ALPINE-DELETED");
@@ -307,6 +309,14 @@ public sealed class ApplicationPersistenceTests
         Assert.Equal(second.Id.Value, Assert.Single(page.Items).Id);
         var nextPage = Success(await sender.Send(new BrowseProducts(search with { Page = 2, PageSize = 1 })));
         Assert.Equal(first.Id.Value, Assert.Single(nextPage.Items).Id);
+        var ratingSort = new ProductSearch(PageSize: 1, Sort: ProductSort.AverageRating);
+        var highestRated = Success(await sender.Send(new BrowseProducts(ratingSort)));
+        Assert.Equal(3, highestRated.TotalCount);
+        Assert.Equal(second.Id.Value, Assert.Single(highestRated.Items).Id);
+        var nextHighestRated = Success(await sender.Send(new BrowseProducts(ratingSort with { Page = 2 })));
+        Assert.Equal(first.Id.Value, Assert.Single(nextHighestRated.Items).Id);
+        var lowestRated = Success(await sender.Send(new BrowseProducts(ratingSort with { Descending = false })));
+        Assert.Equal(literal.Id.Value, Assert.Single(lowestRated.Items).Id);
         Assert.Equal(3, Success(await sender.Send(new ListAdminProducts(search))).TotalCount);
         Assert.Single(Success(await sender.Send(new ListAdminProducts(search, false))).Items);
         Assert.Equal(1, Success(await sender.Send(new ListDeletedProducts(search))).TotalCount);

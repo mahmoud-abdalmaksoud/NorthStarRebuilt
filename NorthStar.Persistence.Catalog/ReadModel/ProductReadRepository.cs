@@ -140,10 +140,13 @@ internal sealed class ProductReadRepository(CatalogDbContext context) : IProduct
             "SELECT Id, Name FROM Brands WHERE IsActive = 1 ORDER BY Name, Id;",
             null, cancellationToken))).ToArray();
 
-    public async Task<IReadOnlyList<CategoryLookupDto>> ListCategoriesAsync(CancellationToken cancellationToken) =>
-        (await context.Database.GetDbConnection().QueryAsync<CategoryLookupDto>(Command(
+    public async Task<IReadOnlyList<CategoryLookupDto>> ListCategoriesAsync(CancellationToken cancellationToken)
+    {
+        var categories = await context.Database.GetDbConnection().QueryAsync<CategoryLookupDto>(Command(
             "SELECT Id, Name, ParentCategoryId FROM Categories WHERE IsActive = 1 ORDER BY Name, Id;",
-            null, cancellationToken))).ToArray();
+            null, cancellationToken));
+        return categories.ToArray();
+    }
 
     private CommandDefinition Command(string sql, object? parameters, CancellationToken cancellationToken) =>
         new(sql, parameters, transaction: context.Database.CurrentTransaction?.GetDbTransaction(),
@@ -190,6 +193,8 @@ internal sealed class ProductReadRepository(CatalogDbContext context) : IProduct
         (ProductSort.SKU, false) => query.OrderBy(row => row.SKU),
         (ProductSort.BasePrice, true) => query.OrderByDescending(row => row.BasePrice),
         (ProductSort.BasePrice, false) => query.OrderBy(row => row.BasePrice),
+        (ProductSort.AverageRating, true) => query.OrderByDescending(row => row.AverageRating),
+        (ProductSort.AverageRating, false) => query.OrderBy(row => row.AverageRating),
         (ProductSort.CreatedAt, true) => query.OrderByDescending(row => row.CreatedAt),
         (ProductSort.CreatedAt, false) => query.OrderBy(row => row.CreatedAt),
         _ => throw new ArgumentOutOfRangeException(nameof(search.Sort))

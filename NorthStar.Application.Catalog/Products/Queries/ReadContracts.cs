@@ -1,6 +1,6 @@
 namespace NorthStar.Application.Catalog.Products.Queries;
 
-public enum ProductSort { CreatedAt, Name, SKU, BasePrice }
+public enum ProductSort { CreatedAt, Name, SKU, BasePrice, AverageRating }
 public enum ProductReadScope { Browse, Admin, Deleted }
 
 public sealed record ProductSearch(int Page = 1, int PageSize = 20, string? Search = null,

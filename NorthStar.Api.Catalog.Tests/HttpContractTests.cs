@@ -25,6 +25,8 @@ public sealed class HttpContractTests
         var search = new ProductSearch(2, 5, "coat", ChildId, ImageId, true, ProductSort.Name, false);
         const string filters = "?page=2&pageSize=5&search=coat&brandId=22222222-2222-2222-2222-222222222222&categoryId=33333333-3333-3333-3333-333333333333&isFeatured=true&sort=name&descending=false";
         yield return Row("GET", "/api/catalog/products" + filters, null, new BrowseProducts(search));
+        yield return Row("GET", "/api/catalog/products?pageSize=4&sort=AverageRating&descending=true", null,
+            new BrowseProducts(new(PageSize: 4, Sort: ProductSort.AverageRating)));
         yield return Row("GET", $"/api/catalog/products/{Id}", null, new GetProduct(Id), etag: true);
         yield return Row("GET", $"/api/catalog/products/{Id}/reviews?page=3&pageSize=7", null, new ListProductReviews(Id, 3, 7));
         yield return Row("GET", Admin + filters + "&isActive=false", null, new ListAdminProducts(search, false));
