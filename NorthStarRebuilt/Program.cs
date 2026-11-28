@@ -19,6 +19,7 @@ using NorthStar.Persistence.Catalog;
 using NorthStar.Persistence.Inventory;
 using NorthStar.Persistence.Wishlist;
 using NorthStarRebuilt.Authentication;
+using NorthStarRebuilt.HealthChecks;
 using NorthStarRebuilt.Http;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
@@ -53,6 +54,7 @@ public class Program
         builder.Services.AddCartInfrastructure(connectionString);
         builder.Services.AddWishlistInfrastructure(connectionString);
         builder.Services.AddInventoryInfrastructure(connectionString);
+        builder.Services.AddApiHealthChecks();
         builder.Services.AddApiAuthentication(builder.Configuration);
         builder.Services.AddControllers().AddCatalogApi().AddAuthApi().AddCartApi().AddWishlistApi().AddInventoryApi().ConfigureApiBehaviorOptions(options =>
             options.InvalidModelStateResponseFactory = ApiHttpErrors.FromModelState);
@@ -149,6 +151,7 @@ public class Program
         {
             Predicate = registration => registration.Tags.Contains("ready")
         });
+        app.MapApiHealthChecks();
         app.MapControllers();
         await app.RunAsync();
     }

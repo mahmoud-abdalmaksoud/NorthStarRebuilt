@@ -19,7 +19,7 @@ internal sealed class CatalogDatabaseHealthCheck(CatalogDbContext database) : IH
                 if (expected.Length == 0 || !expected.SequenceEqual(applied, StringComparer.Ordinal))
                     return HealthCheckResult.Unhealthy("Catalog migration history does not match this application.");
 
-                return HealthCheckResult.Healthy();
+                return HealthCheckResult.Healthy("Catalog database migrations are up to date.");
             }
             finally
             {
