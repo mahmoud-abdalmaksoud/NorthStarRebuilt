@@ -1,6 +1,7 @@
 using FluentValidation;
 using MediatR;
 using NorthStar.Application.Catalog.Common;
+using NorthStar.Application.Catalog.Contracts;
 using NorthStar.Domain.Products;
 using NorthStar.Domain.Products.ValueObjects;
 
@@ -16,12 +17,19 @@ public sealed class SoftDeleteProductValidator : ProductCommandValidator<SoftDel
     }
 }
 
-public sealed class SoftDeleteProductHandler(ProductCommandExecutor executor) : IRequestHandler<SoftDeleteProduct, Result<ProductMutationResult>>
+public sealed class SoftDeleteProductHandler(ProductCommandExecutor executor, IPublisher publisher) : IRequestHandler<SoftDeleteProduct, Result<ProductMutationResult>>
 {
-    public Task<Result<ProductMutationResult>> Handle(SoftDeleteProduct request, CancellationToken cancellationToken) =>
-        executor.ApplyAsync(request.ProductId, request.ExpectedVersion, product =>
+    public async Task<Result<ProductMutationResult>> Handle(SoftDeleteProduct request, CancellationToken cancellationToken)
+    {
+        var result = await executor.ApplyAsync(request.ProductId, request.ExpectedVersion, product =>
         {
             product.SoftDelete();
             return CommandResult.Ok();
         }, cancellationToken);
+
+        if (result.IsSuccess)
+            await publisher.Publish(new ProductSoftDeletedIntegrationEvent(request.ProductId, DateTime.UtcNow), cancellationToken);
+
+        return result;
+    }
 }

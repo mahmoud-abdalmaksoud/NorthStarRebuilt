@@ -2,6 +2,7 @@ using FluentValidation;
 using MediatR;
 using NorthStar.Application.Cart.Abstractions;
 using NorthStar.Application.Catalog.Contracts;
+using NorthStar.Application.Inventory.Contracts;
 using ShoppingCart = NorthStar.Domain.Cart.Cart;
 
 namespace NorthStar.Application.Cart.Commands;
@@ -19,7 +20,11 @@ public sealed class AddCartItemValidator : CartRequestValidator<AddCartItem, Car
     }
 }
 
-public sealed class AddCartItemHandler(CartCommandExecutor executor, ICartRepository repository, ICartProductCatalog catalog)
+public sealed class AddCartItemHandler(
+    CartCommandExecutor executor,
+    ICartRepository repository,
+    ICartProductCatalog catalog,
+    IInventoryAvailabilityService inventory)
     : IRequestHandler<AddCartItem, Result<CartMutationResult>>
 {
     public Task<Result<CartMutationResult>> Handle(AddCartItem request, CancellationToken cancellationToken) =>
@@ -33,14 +38,15 @@ public sealed class AddCartItemHandler(CartCommandExecutor executor, ICartReposi
             if (!products.TryGetValue(request.ProductId, out var product))
                 return Result<CartMutationResult>.Failure(CartErrors.ProductNotFound);
 
+            var availability = await inventory.GetAvailabilityAsync([request.ProductId], cancellationToken);
             var selection = CartOffers.Select(product, existing?.VariantId ?? request.VariantId,
-                selectAutomatically: existing is null);
+                selectAutomatically: existing is null, availability);
             if (!selection.IsSuccess)
                 return Result<CartMutationResult>.Failure(selection.Errors);
 
             var offer = selection.Value;
             var quantity = (long)(existing?.Quantity ?? 0) + request.Quantity;
-            if (quantity > int.MaxValue || !offer.IsAvailable((int)quantity))
+            if (quantity > int.MaxValue || !CartOffers.IsAvailable(product.Id, offer, (int)quantity, availability))
                 return Result<CartMutationResult>.Failure(CartErrors.QuantityUnavailable);
 
             var target = cart ?? ShoppingCart.Create(request.UserId);

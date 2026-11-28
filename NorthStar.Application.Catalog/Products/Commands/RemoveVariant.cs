@@ -1,6 +1,7 @@
 using FluentValidation;
 using MediatR;
 using NorthStar.Application.Catalog.Common;
+using NorthStar.Application.Catalog.Contracts;
 using NorthStar.Domain.Products;
 using NorthStar.Domain.Products.ValueObjects;
 
@@ -16,12 +17,19 @@ public sealed class RemoveVariantValidator : ProductCommandValidator<RemoveVaria
     }
 }
 
-public sealed class RemoveVariantHandler(ProductCommandExecutor executor) : IRequestHandler<RemoveVariant, Result<ProductMutationResult>>
+public sealed class RemoveVariantHandler(ProductCommandExecutor executor, IPublisher publisher) : IRequestHandler<RemoveVariant, Result<ProductMutationResult>>
 {
-    public Task<Result<ProductMutationResult>> Handle(RemoveVariant request, CancellationToken cancellationToken) =>
-        executor.ApplyAsync(request.ProductId, request.ExpectedVersion, product =>
+    public async Task<Result<ProductMutationResult>> Handle(RemoveVariant request, CancellationToken cancellationToken)
+    {
+        var result = await executor.ApplyAsync(request.ProductId, request.ExpectedVersion, product =>
         {
             return product.RemoveVariant(ProductVariantId.From(request.VariantId))
                 ? CommandResult.Ok(request.VariantId) : CommandResult.Missing("Variant");
         }, cancellationToken);
+
+        if (result.IsSuccess)
+            await publisher.Publish(new ProductVariantRemovedIntegrationEvent(request.ProductId, request.VariantId, DateTime.UtcNow), cancellationToken);
+
+        return result;
+    }
 }

@@ -1,6 +1,7 @@
 using FluentValidation;
 using MediatR;
 using NorthStar.Application.Catalog.Contracts;
+using NorthStar.Application.Inventory.Contracts;
 
 namespace NorthStar.Application.Cart.Commands;
 
@@ -16,7 +17,10 @@ public sealed class UpdateCartItemValidator : CartRequestValidator<UpdateCartIte
     }
 }
 
-public sealed class UpdateCartItemHandler(CartCommandExecutor executor, ICartProductCatalog catalog)
+public sealed class UpdateCartItemHandler(
+    CartCommandExecutor executor,
+    ICartProductCatalog catalog,
+    IInventoryAvailabilityService inventory)
     : IRequestHandler<UpdateCartItem, Result<CartMutationResult>>
 {
     public Task<Result<CartMutationResult>> Handle(UpdateCartItem request, CancellationToken cancellationToken) =>
@@ -30,10 +34,11 @@ public sealed class UpdateCartItemHandler(CartCommandExecutor executor, ICartPro
             if (!products.TryGetValue(item.ProductId, out var product))
                 return Result<CartMutationResult>.Failure(CartErrors.ProductNotFound);
 
-            var selection = CartOffers.Select(product, item.VariantId, selectAutomatically: false);
+            var availability = await inventory.GetAvailabilityAsync([item.ProductId], cancellationToken);
+            var selection = CartOffers.Select(product, item.VariantId, selectAutomatically: false, availability);
             if (!selection.IsSuccess)
                 return Result<CartMutationResult>.Failure(selection.Errors);
-            if (!selection.Value.IsAvailable(request.Quantity))
+            if (!CartOffers.IsAvailable(product.Id, selection.Value, request.Quantity, availability))
                 return Result<CartMutationResult>.Failure(CartErrors.QuantityUnavailable);
 
             cart.UpdateQuantity(item.Id, request.Quantity, selection.Value.UnitPrice);

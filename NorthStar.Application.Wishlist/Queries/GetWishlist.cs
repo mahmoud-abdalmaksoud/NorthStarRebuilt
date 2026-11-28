@@ -1,6 +1,7 @@
 using FluentValidation;
 using MediatR;
 using NorthStar.Application.Catalog.Contracts;
+using NorthStar.Application.Inventory.Contracts;
 using NorthStar.Application.Wishlist.Abstractions;
 
 namespace NorthStar.Application.Wishlist.Queries;
@@ -18,7 +19,10 @@ public sealed class GetWishlistValidator : WishlistRequestValidator<GetWishlist,
     }
 }
 
-public sealed class GetWishlistHandler(IWishlistRepository repository, ICartProductCatalog catalog)
+public sealed class GetWishlistHandler(
+    IWishlistRepository repository,
+    ICartProductCatalog catalog,
+    IInventoryAvailabilityService inventory)
     : IRequestHandler<GetWishlist, Result<WishlistDto>>
 {
     public async Task<Result<WishlistDto>> Handle(GetWishlist request, CancellationToken cancellationToken)
@@ -28,11 +32,17 @@ public sealed class GetWishlistHandler(IWishlistRepository repository, ICartProd
         if (page.Items.Count == 0)
             return Result<WishlistDto>.Success(new(page.Id, [], request.Page, request.PageSize, page.TotalCount));
 
-        var products = await catalog.GetProductsAsync(page.Items.Select(item => item.ProductId).ToArray(), cancellationToken);
+        var productIds = page.Items.Select(item => item.ProductId).ToArray();
+        var products = await catalog.GetProductsAsync(productIds, cancellationToken);
+        var availability = await inventory.GetAvailabilityAsync(productIds, cancellationToken);
+
         var items = page.Items.Select(item =>
         {
             var product = products.GetValueOrDefault(item.ProductId);
-            var isAvailable = product is { IsActive: true } && product.Offers.Any(offer => offer.IsAvailable(1));
+            var isAvailable = product is { IsActive: true } && product.Offers.Any(offer =>
+                offer.IsActive &&
+                availability.TryGetValue(new ProductStockKey(product.Id, offer.VariantId), out var stock) &&
+                stock.TotalAvailable >= 1);
             return new WishlistItemDto(item.ProductId, item.AddedAt, product?.Name, product?.ImageUrl, isAvailable);
         }).ToArray();
 

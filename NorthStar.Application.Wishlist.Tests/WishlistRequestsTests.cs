@@ -1,6 +1,8 @@
 using MediatR;
 using Microsoft.Extensions.DependencyInjection;
 using NorthStar.Application.Catalog.Contracts;
+using NorthStar.Application.Inventory.Contracts;
+using NorthStar.Application.Inventory.Queries;
 using NorthStar.Application.Wishlist.Abstractions;
 using NorthStar.Application.Wishlist.Commands;
 using NorthStar.Application.Wishlist.Queries;
@@ -14,6 +16,7 @@ public sealed class WishlistRequestsTests : IDisposable
     private const string Customer = "customer";
     private readonly FakeStore _store = new();
     private readonly FakeCatalog _catalog = new();
+    private readonly FakeInventory _inventory = new();
     private readonly ServiceProvider _services;
     private readonly IServiceScope _scope;
     private ISender Sender => _scope.ServiceProvider.GetRequiredService<ISender>();
@@ -25,6 +28,7 @@ public sealed class WishlistRequestsTests : IDisposable
         services.AddSingleton<IWishlistRepository>(_store);
         services.AddSingleton<IWishlistUnitOfWork>(_store);
         services.AddSingleton<ICartProductCatalog>(_catalog);
+        services.AddSingleton<IInventoryAvailabilityService>(_inventory);
         _services = services.BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
         _scope = _services.CreateScope();
     }
@@ -66,6 +70,8 @@ public sealed class WishlistRequestsTests : IDisposable
     {
         var first = _catalog.AddProduct();
         var second = _catalog.AddProduct();
+        _inventory.SetStock(first, null, 5);
+        _inventory.SetStock(second, null, 5);
         Success(await Sender.Send(new AddWishlistItem(Customer, first)));
         Success(await Sender.Send(new AddWishlistItem(Customer, second)));
         _catalog.Products.Remove(second);
@@ -214,5 +220,26 @@ public sealed class WishlistRequestsTests : IDisposable
             _newWishlist = null;
             return Task.FromResult(SaveSucceeds);
         }
+    }
+
+    private sealed class FakeInventory : IInventoryAvailabilityService
+    {
+        private readonly Dictionary<ProductStockKey, ProductStockAvailability> _stock = [];
+
+        internal void SetStock(Guid productId, Guid? variantId, int available) =>
+            _stock[new ProductStockKey(productId, variantId)] =
+                new ProductStockAvailability(productId, variantId, available, 0, available, available > 0);
+
+        public Task<IReadOnlyDictionary<ProductStockKey, ProductStockAvailability>> GetAvailabilityAsync(
+            IReadOnlyCollection<Guid> productIds, CancellationToken cancellationToken)
+        {
+            IReadOnlyDictionary<ProductStockKey, ProductStockAvailability> result = _stock
+                .Where(pair => productIds.Contains(pair.Key.ProductId))
+                .ToDictionary();
+            return Task.FromResult(result);
+        }
+
+        public Task<ProductAvailabilityDto> GetProductAvailabilityAsync(Guid productId, CancellationToken cancellationToken) =>
+            Task.FromResult(new ProductAvailabilityDto(productId, 0, false, []));
     }
 }

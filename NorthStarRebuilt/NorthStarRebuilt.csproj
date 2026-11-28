@@ -11,10 +11,12 @@
     <ProjectReference Include="../NorthStar.Api.Auth/NorthStar.Api.Auth.csproj" />
     <ProjectReference Include="../NorthStar.Api.Cart/NorthStar.Api.Cart.csproj" />
     <ProjectReference Include="../NorthStar.Api.Catalog/NorthStar.Api.Catalog.csproj" />
+    <ProjectReference Include="../NorthStar.Api.Inventory/NorthStar.Api.Inventory.csproj" />
     <ProjectReference Include="../NorthStar.Api.Wishlist/NorthStar.Api.Wishlist.csproj" />
     <ProjectReference Include="../NorthStar.Infrastructure.Auth/NorthStar.Infrastructure.Auth.csproj" />
     <ProjectReference Include="../NorthStar.Infrastructure.Cart/NorthStar.Infrastructure.Cart.csproj" />
     <ProjectReference Include="../NorthStar.Infrastructure.Catalog/NorthStar.Infrastructure.Catalog.csproj" />
+    <ProjectReference Include="../NorthStar.Infrastructure.Inventory/NorthStar.Infrastructure.Inventory.csproj" />
     <ProjectReference Include="../NorthStar.Infrastructure.Wishlist/NorthStar.Infrastructure.Wishlist.csproj" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.14" />
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.14" />

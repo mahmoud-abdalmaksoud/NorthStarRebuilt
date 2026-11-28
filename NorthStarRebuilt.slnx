@@ -18,18 +18,28 @@
     <Project Path="NorthStar.Infrastructure.Catalog/NorthStar.Infrastructure.Catalog.csproj" />
     <Project Path="NorthStar.Persistence.Catalog/NorthStar.Persistence.Catalog.csproj" />
   </Folder>
+  <Folder Name="/Inventory/">
+    <Project Path="NorthStar.Api.Inventory/NorthStar.Api.Inventory.csproj" />
+    <Project Path="NorthStar.Application.Inventory/NorthStar.Application.Inventory.csproj" />
+    <Project Path="NorthStar.Domain.Inventory/NorthStar.Domain.Inventory.csproj" />
+    <Project Path="NorthStar.Infrastructure.Inventory/NorthStar.Infrastructure.Inventory.csproj" />
+    <Project Path="NorthStar.Persistence.Inventory/NorthStar.Persistence.Inventory.csproj" />
+  </Folder>
   <Folder Name="/Tests/">
     <Project Path="NorthStar.Api.Catalog.Tests/NorthStar.Api.Catalog.Tests.csproj" />
     <Project Path="NorthStar.Application.Auth.Tests/NorthStar.Application.Auth.Tests.csproj" />
     <Project Path="NorthStar.Application.Cart.Tests/NorthStar.Application.Cart.Tests.csproj" />
     <Project Path="NorthStar.Application.Catalog.Tests/NorthStar.Application.Catalog.Tests.csproj" />
+    <Project Path="NorthStar.Application.Inventory.Tests/NorthStar.Application.Inventory.Tests.csproj" />
     <Project Path="NorthStar.Application.Wishlist.Tests/NorthStar.Application.Wishlist.Tests.csproj" />
     <Project Path="NorthStar.Domain.Cart.Tests/NorthStar.Domain.Cart.Tests.csproj" />
+    <Project Path="NorthStar.Domain.Inventory.Tests/NorthStar.Domain.Inventory.Tests.csproj" />
     <Project Path="NorthStar.Domain.Products.Tests/NorthStar.Domain.Products.Tests.csproj" />
     <Project Path="NorthStar.Domain.Wishlist.Tests/NorthStar.Domain.Wishlist.Tests.csproj" />
     <Project Path="NorthStar.Infrastructure.Auth.Tests/NorthStar.Infrastructure.Auth.Tests.csproj" />
     <Project Path="NorthStar.Infrastructure.Catalog.Tests/NorthStar.Infrastructure.Catalog.Tests.csproj" />
     <Project Path="NorthStar.Integration.Cart.Tests/NorthStar.Integration.Cart.Tests.csproj" />
+    <Project Path="NorthStar.Integration.Inventory.Tests/NorthStar.Integration.Inventory.Tests.csproj" />
     <Project Path="NorthStar.Integration.Wishlist.Tests/NorthStar.Integration.Wishlist.Tests.csproj" />
     <Project Path="NorthStar.Persistence.Catalog.Tests/NorthStar.Persistence.Catalog.Tests.csproj" />
   </Folder>

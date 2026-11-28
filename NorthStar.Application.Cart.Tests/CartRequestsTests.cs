@@ -4,6 +4,8 @@ using NorthStar.Application.Cart.Abstractions;
 using NorthStar.Application.Cart.Commands;
 using NorthStar.Application.Cart.Queries;
 using NorthStar.Application.Catalog.Contracts;
+using NorthStar.Application.Inventory.Contracts;
+using NorthStar.Application.Inventory.Queries;
 using Xunit;
 using ShoppingCart = NorthStar.Domain.Cart.Cart;
 
@@ -14,6 +16,7 @@ public sealed class CartRequestsTests : IDisposable
     private const string Owner = "owner";
     private readonly FakeStore _store = new();
     private readonly FakeCatalog _catalog = new();
+    private readonly FakeInventory _inventory = new();
     private readonly ServiceProvider _provider;
     private readonly IServiceScope _scope;
     private ISender Sender => _scope.ServiceProvider.GetRequiredService<ISender>();
@@ -25,6 +28,7 @@ public sealed class CartRequestsTests : IDisposable
         services.AddSingleton<ICartRepository>(_store);
         services.AddSingleton<ICartUnitOfWork>(_store);
         services.AddSingleton<ICartProductCatalog>(_catalog);
+        services.AddSingleton<IInventoryAvailabilityService>(_inventory);
         _provider = services.BuildServiceProvider(new ServiceProviderOptions { ValidateOnBuild = true, ValidateScopes = true });
         _scope = _provider.CreateScope();
     }
@@ -92,6 +96,7 @@ public sealed class CartRequestsTests : IDisposable
         {
             Offers = [product.Offers[0], new(secondVariant, 12m, true, 6)]
         };
+        _inventory.SetStock(productId, secondVariant, 6);
 
         AssertFailure(await Sender.Send(new AddCartItem(Owner, productId, 1)), "cart.variant_required");
         AssertFailure(await Sender.Send(new AddCartItem(Owner, productId, 1, Guid.NewGuid())), "cart.variant_not_found");
@@ -157,8 +162,10 @@ public sealed class CartRequestsTests : IDisposable
     private Guid AddProduct(int stockQuantity, bool isActive = true)
     {
         var id = Guid.NewGuid();
+        var variantId = Guid.NewGuid();
         _catalog.Products.Add(id, new(id, "Tee", "https://example.test/tee.png", isActive,
-            [new(Guid.NewGuid(), 10m, true, stockQuantity)]));
+            [new(variantId, 10m, true, stockQuantity)]));
+        _inventory.SetStock(id, variantId, stockQuantity);
         return id;
     }
 
@@ -214,5 +221,26 @@ public sealed class CartRequestsTests : IDisposable
                 .ToDictionary();
             return Task.FromResult(result);
         }
+    }
+
+    private sealed class FakeInventory : IInventoryAvailabilityService
+    {
+        private readonly Dictionary<ProductStockKey, ProductStockAvailability> _stock = [];
+
+        internal void SetStock(Guid productId, Guid? variantId, int available) =>
+            _stock[new ProductStockKey(productId, variantId)] =
+                new ProductStockAvailability(productId, variantId, available, 0, available, available > 0);
+
+        public Task<IReadOnlyDictionary<ProductStockKey, ProductStockAvailability>> GetAvailabilityAsync(
+            IReadOnlyCollection<Guid> productIds, CancellationToken cancellationToken)
+        {
+            IReadOnlyDictionary<ProductStockKey, ProductStockAvailability> result = _stock
+                .Where(pair => productIds.Contains(pair.Key.ProductId))
+                .ToDictionary();
+            return Task.FromResult(result);
+        }
+
+        public Task<ProductAvailabilityDto> GetProductAvailabilityAsync(Guid productId, CancellationToken cancellationToken) =>
+            Task.FromResult(new ProductAvailabilityDto(productId, 0, false, []));
     }
 }

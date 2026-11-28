@@ -7,6 +7,7 @@
   <ItemGroup>
     <ProjectReference Include="../NorthStar.Application.Catalog/NorthStar.Application.Catalog.csproj" />
     <ProjectReference Include="../NorthStar.Application.Common/NorthStar.Application.Common.csproj" />
+    <ProjectReference Include="../NorthStar.Application.Inventory/NorthStar.Application.Inventory.csproj" />
     <ProjectReference Include="../NorthStar.Domain.Cart/NorthStar.Domain.Cart.csproj" />
     <Using Include="NorthStar.Application.Common" />
   </ItemGroup>

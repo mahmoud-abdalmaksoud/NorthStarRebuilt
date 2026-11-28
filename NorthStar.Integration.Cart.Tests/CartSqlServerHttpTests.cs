@@ -6,9 +6,11 @@ using NorthStar.Api.Catalog.Tests;
 using NorthStar.Application.Cart.Commands;
 using NorthStar.Application.Cart.Queries;
 using NorthStar.Application.Catalog.Common;
+using NorthStar.Application.Inventory.Queries;
 using NorthStar.Persistence.Cart;
 using NorthStar.Persistence.Catalog;
 using NorthStar.Persistence.Catalog.Tests;
+using NorthStar.Persistence.Inventory;
 using NorthStarRebuilt;
 using Xunit;
 
@@ -50,11 +52,23 @@ public sealed class CartSqlServerHttpTests
         {
             await scope.ServiceProvider.GetRequiredService<CatalogDbContext>().Database.MigrateAsync();
             await scope.ServiceProvider.GetRequiredService<CartDbContext>().Database.MigrateAsync();
+            await scope.ServiceProvider.GetRequiredService<InventoryDbContext>().Database.MigrateAsync();
         }
 
         using var admin = factory.CreateAdminClient();
         using var owner = CartHttpContractTests.CreateCustomerClient(factory, "alice");
         using var other = CartHttpContractTests.CreateCustomerClient(factory, "bob");
+
+        using var warehouseResp = await admin.PostAsJsonAsync("/api/warehouses", new
+        {
+            code = "WH-CART",
+            name = "Cart Test Warehouse",
+            addressLine = "1 Test St",
+            city = "Cairo",
+            country = "Egypt"
+        });
+        Assert.Equal(HttpStatusCode.Created, warehouseResp.StatusCode);
+        var warehouseId = (await warehouseResp.Content.ReadFromJsonAsync<WarehouseDto>())!.Id;
 
         var empty = await ReadCart(owner);
         Assert.Null(empty.Id);
@@ -72,9 +86,18 @@ public sealed class CartSqlServerHttpTests
         var version = created.Headers.ETag!.ToString();
 
         using var variant = await ChangeProduct(admin, HttpMethod.Post, productPath + "/variants", version,
-            new { size = "M", color = "Blue", variantSKU = "CART-JACKET-M", stockQuantity = 5, priceOverride = 25.50m });
+            new { size = "M", color = "Blue", variantSKU = "CART-JACKET-M", stockQuantity = 0, priceOverride = 25.50m });
         var variantId = (await variant.Content.ReadFromJsonAsync<ProductMutationResult>())!.ResourceId!.Value;
         version = variant.Headers.ETag!.ToString();
+        using var stockJacket = await admin.PostAsJsonAsync("/api/inventory/receive", new
+        {
+            productId,
+            productVariantId = variantId,
+            warehouseId,
+            quantity = 5,
+            reason = "Seed jacket stock"
+        });
+        Assert.Equal(HttpStatusCode.OK, stockJacket.StatusCode);
         using var image = await ChangeProduct(admin, HttpMethod.Post, productPath + "/images", version,
             new { imageUrl = "https://example.test/jacket.jpg", makePrimary = true });
         version = image.Headers.ETag!.ToString();
@@ -114,9 +137,15 @@ public sealed class CartSqlServerHttpTests
         Assert.Equal(receipt, await ReadReceipt(update));
         Assert.Equal(117m, (await ReadCart(owner)).Total);
 
-        using var reduceStock = await ChangeProduct(admin, HttpMethod.Post,
-            $"{productPath}/variants/{variantId}/stock/reduce", version, new { quantity = 3 });
-        version = reduceStock.Headers.ETag!.ToString();
+        using var reduceStock = await admin.PostAsJsonAsync("/api/inventory/decrease", new
+        {
+            productId,
+            productVariantId = variantId,
+            warehouseId,
+            quantity = 3,
+            reason = "Damaged stock write-off"
+        });
+        Assert.Equal(HttpStatusCode.OK, reduceStock.StatusCode);
         Assert.False(Assert.Single((await ReadCart(owner)).Items).IsAvailable);
         using var tooMany = await owner.PutAsJsonAsync(itemPath, new { quantity = 3 });
         await CartHttpContractTests.AssertProblem(tooMany, HttpStatusCode.Conflict, "cart.quantity_unavailable", "quantity");
@@ -140,6 +169,14 @@ public sealed class CartSqlServerHttpTests
             new { name = "Hat", sku = "CART-HAT", basePrice = 9.25m });
         Assert.Equal(HttpStatusCode.Created, direct.StatusCode);
         var directId = (await direct.Content.ReadFromJsonAsync<ProductMutationResult>())!.ProductId;
+        using var stockDirect = await admin.PostAsJsonAsync("/api/inventory/receive", new
+        {
+            productId = directId,
+            warehouseId,
+            quantity = 5,
+            reason = "Seed hat stock"
+        });
+        Assert.Equal(HttpStatusCode.OK, stockDirect.StatusCode);
         using var addDirect = await owner.PostAsJsonAsync(ItemsPath, new { productId = directId, quantity = 1 });
         Assert.Equal(receipt.CartId, (await ReadReceipt(addDirect)).CartId);
         Assert.Null(Assert.Single((await ReadCart(owner)).Items).VariantId);

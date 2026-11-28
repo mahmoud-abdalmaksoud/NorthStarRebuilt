@@ -1,10 +1,18 @@
 using NorthStar.Application.Catalog.Contracts;
+using NorthStar.Application.Inventory.Contracts;
 
 namespace NorthStar.Application.Cart.Commands;
 
 internal static class CartOffers
 {
-    internal static Result<CartProductOffer> Select(CartProduct product, Guid? variantId, bool selectAutomatically)
+    internal static bool IsAvailable(Guid productId, CartProductOffer offer, int quantity,
+        IReadOnlyDictionary<ProductStockKey, ProductStockAvailability> availability) =>
+        offer.IsActive &&
+        availability.TryGetValue(new ProductStockKey(productId, offer.VariantId), out var stock) &&
+        stock.TotalAvailable >= quantity;
+
+    internal static Result<CartProductOffer> Select(CartProduct product, Guid? variantId, bool selectAutomatically,
+        IReadOnlyDictionary<ProductStockKey, ProductStockAvailability> availability)
     {
         if (!product.IsActive)
             return Result<CartProductOffer>.Failure(CartErrors.ProductUnavailable);
@@ -20,7 +28,7 @@ internal static class CartOffers
                 : Result<CartProductOffer>.Failure(CartErrors.ProductUnavailable);
         }
 
-        var offers = product.Offers.Where(offer => offer.IsAvailable(1)).Take(2).ToArray();
+        var offers = product.Offers.Where(offer => IsAvailable(product.Id, offer, 1, availability)).Take(2).ToArray();
         return offers.Length switch
         {
             0 => Result<CartProductOffer>.Failure(CartErrors.ProductUnavailable),

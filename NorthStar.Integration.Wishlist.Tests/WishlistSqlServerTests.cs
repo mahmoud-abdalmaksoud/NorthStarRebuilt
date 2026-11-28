@@ -7,12 +7,14 @@ using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.DependencyInjection;
 using NorthStar.Api.Catalog.Tests;
 using NorthStar.Application.Catalog.Common;
+using NorthStar.Application.Inventory.Queries;
 using NorthStar.Application.Wishlist.Abstractions;
 using NorthStar.Application.Wishlist.Commands;
 using NorthStar.Application.Wishlist.Queries;
 using NorthStar.Domain.Wishlist;
 using NorthStar.Persistence.Catalog;
 using NorthStar.Persistence.Catalog.Tests;
+using NorthStar.Persistence.Inventory;
 using NorthStar.Persistence.Wishlist;
 using NorthStarRebuilt;
 using Xunit;
@@ -35,11 +37,23 @@ public sealed class WishlistSqlServerTests
         {
             await scope.ServiceProvider.GetRequiredService<CatalogDbContext>().Database.MigrateAsync();
             await scope.ServiceProvider.GetRequiredService<WishlistDbContext>().Database.MigrateAsync();
+            await scope.ServiceProvider.GetRequiredService<InventoryDbContext>().Database.MigrateAsync();
         }
 
         using var admin = factory.CreateAdminClient();
         using var owner = WishlistHttpContractTests.CreateCustomerClient(factory, "alice");
         using var other = WishlistHttpContractTests.CreateCustomerClient(factory, "ALICE");
+
+        using var warehouseResp = await admin.PostAsJsonAsync("/api/warehouses", new
+        {
+            code = "WH-WISH",
+            name = "Wishlist Test Warehouse",
+            addressLine = "1 Test St",
+            city = "Cairo",
+            country = "Egypt"
+        });
+        Assert.Equal(HttpStatusCode.Created, warehouseResp.StatusCode);
+        var warehouseId = (await warehouseResp.Content.ReadFromJsonAsync<WarehouseDto>())!.Id;
 
         var empty = await ReadPage(owner);
         Assert.Null(empty.Id);
@@ -50,6 +64,14 @@ public sealed class WishlistSqlServerTests
 
         var (first, firstVersion) = await CreateProduct(admin, "WISHLIST-JACKET", "Rain jacket");
         var (second, secondVersion) = await CreateProduct(admin, "WISHLIST-HAT", "Winter hat");
+        using var stockFirst = await admin.PostAsJsonAsync("/api/inventory/receive", new
+        {
+            productId = first,
+            warehouseId,
+            quantity = 4,
+            reason = "Seed wishlist jacket stock"
+        });
+        Assert.Equal(HttpStatusCode.OK, stockFirst.StatusCode);
         firstVersion = await ChangeProduct(admin, HttpMethod.Post, $"{ProductsPath}/{first}/images", firstVersion,
             new { imageUrl = "https://example.test/rain-jacket.jpg", makePrimary = true });
         await ChangeProduct(admin, HttpMethod.Put, $"{ProductsPath}/{second}/status", secondVersion,
