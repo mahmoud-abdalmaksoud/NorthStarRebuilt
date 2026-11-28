@@ -61,7 +61,8 @@ public class Program
         builder.Services.AddProblemDetails(options =>
             options.CustomizeProblemDetails = context => ApiHttpErrors.Enrich(context.HttpContext, context.ProblemDetails));
         builder.Services.AddExceptionHandler<ApiExceptionHandler>();
-        builder.Services.AddOpenApi(options => options
+        builder.Services.AddOpenApi("v1", options => options
+            .AddDocumentTransformer<HealthCheckOpenApiDocumentTransformer>()
             .AddDocumentTransformer<BearerOpenApiTransformer>()
             .AddOperationTransformer<BearerOpenApiTransformer>()
             .AddOperationTransformer<CatalogOperationTransformer>());
