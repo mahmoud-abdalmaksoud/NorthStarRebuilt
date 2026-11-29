@@ -119,7 +119,7 @@ public static class SerilogSetup
             BatchPostingLimit = batchLimit,
             BatchPeriod = TimeSpan.FromSeconds(batchPeriodSeconds),
             EagerlyEmitFirstEvent = options.EagerlyEmitFirstEvent,
-            UseSqlBulkCopy = true
+            UseSqlBulkCopy = options.UseSqlBulkCopy
         };
     }
 

@@ -36,7 +36,7 @@ public sealed class SerilogUnitTests
         Assert.False(sinkOptions.AutoCreateSqlDatabase);
         Assert.Equal(75, sinkOptions.BatchPostingLimit);
         Assert.Equal(TimeSpan.FromSeconds(3), sinkOptions.BatchPeriod);
-        Assert.True(sinkOptions.UseSqlBulkCopy);
+        Assert.False(sinkOptions.UseSqlBulkCopy);
 
         var columns = SerilogSetup.CreateSqlServerColumnOptions();
         Assert.DoesNotContain(StandardColumn.Properties, columns.Store);
