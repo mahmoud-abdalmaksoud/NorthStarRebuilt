@@ -1,5 +1,7 @@
 using FluentValidation;
 using MediatR;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using NorthStar.Application.Catalog.Common;
 using NorthStar.Domain.Products;
 using NorthStar.Domain.Products.ValueObjects;
@@ -25,11 +27,18 @@ public sealed class CreateProductValidator : AbstractValidator<CreateProduct>
     }
 }
 
-public sealed class CreateProductHandler(ProductCommandExecutor executor, SkuAvailability skus, CatalogAssignments assignments)
+public sealed class CreateProductHandler(
+    ProductCommandExecutor executor,
+    SkuAvailability skus,
+    CatalogAssignments assignments,
+    ILogger<CreateProductHandler>? logger = null)
     : IRequestHandler<CreateProduct, Result<ProductMutationResult>>
 {
-    public Task<Result<ProductMutationResult>> Handle(CreateProduct request, CancellationToken cancellationToken) =>
-        executor.CreateAsync(async token =>
+    private readonly ILogger<CreateProductHandler> _logger = logger ?? NullLogger<CreateProductHandler>.Instance;
+
+    public async Task<Result<ProductMutationResult>> Handle(CreateProduct request, CancellationToken cancellationToken)
+    {
+        var result = await executor.CreateAsync(async token =>
         {
             var sku = ProductSku.From(request.SKU);
             var error = await skus.ProductAsync(null, sku, token);
@@ -45,4 +54,18 @@ public sealed class CreateProductHandler(ProductCommandExecutor executor, SkuAva
             if (selection.Value.Category is not null) product.AssignCategory(selection.Value.Category);
             return Result<Product>.Success(product);
         }, cancellationToken);
+
+        if (result.IsSuccess)
+        {
+            _logger.LogInformation("Product created. ProductId={ProductId}, Sku={Sku}, BasePrice={BasePrice}",
+                result.Value.ProductId, request.SKU, request.BasePrice);
+        }
+        else
+        {
+            _logger.LogWarning("Product creation failed. Sku={Sku}, ErrorCodes={ErrorCodes}",
+                request.SKU, string.Join(",", result.Errors.Select(e => e.Code)));
+        }
+
+        return result;
+    }
 }

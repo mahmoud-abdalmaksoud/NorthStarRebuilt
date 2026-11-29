@@ -1,5 +1,7 @@
 using FluentValidation;
 using MediatR;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using NorthStar.Application.Inventory.Abstractions;
 using NorthStar.Application.Inventory.Queries;
 using NorthStar.Domain.Inventory;
@@ -49,10 +51,14 @@ public sealed class ReserveStockCommandHandler(
     IStockReservationRepository reservations,
     IStockMovementRepository movements,
     InventoryOptions options,
-    TimeProvider timeProvider) : IRequestHandler<ReserveStockCommand, Result<ReservationDto>>
+    TimeProvider timeProvider,
+    ILogger<ReserveStockCommandHandler>? logger = null) : IRequestHandler<ReserveStockCommand, Result<ReservationDto>>
 {
-    public Task<Result<ReservationDto>> Handle(ReserveStockCommand request, CancellationToken cancellationToken) =>
-        executor.ExecuteAsync(async ct =>
+    private readonly ILogger<ReserveStockCommandHandler> _logger = logger ?? NullLogger<ReserveStockCommandHandler>.Instance;
+
+    public async Task<Result<ReservationDto>> Handle(ReserveStockCommand request, CancellationToken cancellationToken)
+    {
+        var result = await executor.ExecuteAsync(async ct =>
         {
             if (await reservations.HasActiveOrFulfilledForOrderAsync(request.OrderId, ct))
                 return Result<ReservationDto>.Failure(InventoryErrors.DuplicateReservation);
@@ -140,6 +146,22 @@ public sealed class ReserveStockCommandHandler(
             return Result<ReservationDto>.Success(MapDto(reservation, warehouseMap));
         }, cancellationToken);
 
+        if (result.IsSuccess)
+        {
+            _logger.LogInformation(
+                "Inventory stock reserved. ReservationId={ReservationId}, OrderId={OrderId}, LineCount={LineCount}, ExpiresAtUtc={ExpiresAtUtc:O}",
+                result.Value.Id, request.OrderId, result.Value.Items.Count, result.Value.ExpiresAt);
+        }
+        else
+        {
+            _logger.LogWarning(
+                "Inventory stock reservation failed. OrderId={OrderId}, LineCount={LineCount}, ErrorCodes={ErrorCodes}",
+                request.OrderId, request.Items.Count, string.Join(",", result.Errors.Select(e => e.Code)));
+        }
+
+        return result;
+    }
+
     internal static ReservationDto MapDto(StockReservation reservation, IReadOnlyDictionary<WarehouseId, Warehouse> warehouseMap) => new(
         reservation.Id.Value,
         reservation.OrderId,
@@ -192,10 +214,14 @@ public sealed class ReleaseReservationCommandHandler(
     IInventoryItemRepository inventoryItems,
     IStockReservationRepository reservations,
     IStockMovementRepository movements,
-    TimeProvider timeProvider) : IRequestHandler<ReleaseReservationCommand, Result<ReservationDto>>
+    TimeProvider timeProvider,
+    ILogger<ReleaseReservationCommandHandler>? logger = null) : IRequestHandler<ReleaseReservationCommand, Result<ReservationDto>>
 {
-    public Task<Result<ReservationDto>> Handle(ReleaseReservationCommand request, CancellationToken cancellationToken) =>
-        executor.ExecuteAsync(async ct =>
+    private readonly ILogger<ReleaseReservationCommandHandler> _logger = logger ?? NullLogger<ReleaseReservationCommandHandler>.Instance;
+
+    public async Task<Result<ReservationDto>> Handle(ReleaseReservationCommand request, CancellationToken cancellationToken)
+    {
+        var result = await executor.ExecuteAsync(async ct =>
         {
             var reservation = await reservations.GetForUpdateAsync(StockReservationId.From(request.ReservationId), ct);
             if (reservation is null)
@@ -232,6 +258,15 @@ public sealed class ReleaseReservationCommandHandler(
 
             return Result<ReservationDto>.Success(ReserveStockCommandHandler.MapDto(reservation, warehouseMap));
         }, cancellationToken);
+
+        if (result.IsSuccess)
+        {
+            _logger.LogInformation("Inventory reservation released. ReservationId={ReservationId}, OrderId={OrderId}",
+                result.Value.Id, result.Value.OrderId);
+        }
+
+        return result;
+    }
 }
 
 // --- Fulfill Reservation ---
@@ -255,10 +290,14 @@ public sealed class FulfillReservationCommandHandler(
     IInventoryItemRepository inventoryItems,
     IStockReservationRepository reservations,
     IStockMovementRepository movements,
-    TimeProvider timeProvider) : IRequestHandler<FulfillReservationCommand, Result<ReservationDto>>
+    TimeProvider timeProvider,
+    ILogger<FulfillReservationCommandHandler>? logger = null) : IRequestHandler<FulfillReservationCommand, Result<ReservationDto>>
 {
-    public Task<Result<ReservationDto>> Handle(FulfillReservationCommand request, CancellationToken cancellationToken) =>
-        executor.ExecuteAsync(async ct =>
+    private readonly ILogger<FulfillReservationCommandHandler> _logger = logger ?? NullLogger<FulfillReservationCommandHandler>.Instance;
+
+    public async Task<Result<ReservationDto>> Handle(FulfillReservationCommand request, CancellationToken cancellationToken)
+    {
+        var result = await executor.ExecuteAsync(async ct =>
         {
             var reservation = await reservations.GetForUpdateAsync(StockReservationId.From(request.ReservationId), ct);
             if (reservation is null)
@@ -294,6 +333,15 @@ public sealed class FulfillReservationCommandHandler(
 
             return Result<ReservationDto>.Success(ReserveStockCommandHandler.MapDto(reservation, warehouseMap));
         }, cancellationToken);
+
+        if (result.IsSuccess)
+        {
+            _logger.LogInformation("Inventory reservation fulfilled. ReservationId={ReservationId}, OrderId={OrderId}",
+                result.Value.Id, result.Value.OrderId);
+        }
+
+        return result;
+    }
 }
 
 // --- Expire Due Reservations (Batch / Background Job) ---

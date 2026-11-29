@@ -1,11 +1,18 @@
 using MediatR;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using NorthStar.Application.Cart.Abstractions;
 using NorthStar.Application.Cart.Commands;
 
 namespace NorthStar.Application.Cart.Contracts;
 
-internal sealed class CartCheckoutService(ICartRepository repository, ISender sender) : ICartCheckoutService
+internal sealed class CartCheckoutService(
+    ICartRepository repository,
+    ISender sender,
+    ILogger<CartCheckoutService>? logger = null) : ICartCheckoutService
 {
+    private readonly ILogger<CartCheckoutService> _logger = logger ?? NullLogger<CartCheckoutService>.Instance;
+
     public async Task<CheckoutCartSnapshot> GetCartSnapshotAsync(string userId, CancellationToken cancellationToken)
     {
         var cart = await repository.GetAsync(userId, cancellationToken);
@@ -23,6 +30,14 @@ internal sealed class CartCheckoutService(ICartRepository repository, ISender se
     public async Task<Result<bool>> ClearCartAsync(string userId, CancellationToken cancellationToken)
     {
         var result = await sender.Send(new ClearCart(userId), cancellationToken);
-        return result.IsSuccess ? Result<bool>.Success(true) : Result<bool>.Failure(result.Errors);
+        if (result.IsSuccess)
+        {
+            _logger.LogInformation("Customer cart cleared after checkout. CustomerId={CustomerId}", userId);
+            return Result<bool>.Success(true);
+        }
+
+        _logger.LogWarning("Failed to clear customer cart after checkout. CustomerId={CustomerId}, ErrorCodes={ErrorCodes}",
+            userId, string.Join(",", result.Errors.Select(e => e.Code)));
+        return Result<bool>.Failure(result.Errors);
     }
 }

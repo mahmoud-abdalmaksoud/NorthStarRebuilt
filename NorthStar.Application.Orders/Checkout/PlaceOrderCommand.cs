@@ -100,6 +100,8 @@ internal sealed class PlaceOrderCommandHandler(
 
             if (!evaluated.IsSuccess)
             {
+                logger.LogWarning("Checkout evaluation failed for customer {CustomerId}. ErrorCodes={ErrorCodes}",
+                    request.CustomerId, string.Join(",", evaluated.Errors.Select(e => e.Code)));
                 await MarkIdempotencyFailedSafeAsync(request.CustomerId, request.IdempotencyKey);
                 return Result<PlaceOrderResultDto>.Failure(evaluated.Errors);
             }
@@ -187,6 +189,8 @@ internal sealed class PlaceOrderCommandHandler(
             {
                 // Compensate: mark order PaymentFailed and release inventory reservation; keep customer cart intact.
                 var failureReason = string.Join("; ", paymentResult.Errors.Select(e => e.Message));
+                logger.LogWarning("Payment initiation failed for order {OrderId} ({OrderNumber}). ErrorCodes={ErrorCodes}",
+                    orderId.Value, orderNumber.Value, string.Join(",", paymentResult.Errors.Select(e => e.Code)));
                 await MarkOrderPaymentFailedBestEffortAsync(orderId, failureReason);
                 await ReleaseReservationBestEffortAsync(reservation.Id, $"Payment initiation failed: {failureReason}");
                 await MarkIdempotencyFailedSafeAsync(request.CustomerId, request.IdempotencyKey);
@@ -239,6 +243,11 @@ internal sealed class PlaceOrderCommandHandler(
             }
 
             orderFinalized = true;
+
+            logger.LogInformation(
+                "Order placed and payment initiated. OrderId={OrderId}, OrderNumber={OrderNumber}, CustomerId={CustomerId}, TotalAmount={TotalAmount}, Currency={Currency}, PaymentProvider={PaymentProvider}, PaymentIntentId={PaymentIntentId}",
+                orderId.Value, orderNumber.Value, request.CustomerId, checkout.TotalAmount.Amount, checkout.TotalAmount.Currency.Code,
+                paymentIntent.Provider, paymentIntent.PaymentIntentId);
 
             // Step 6: Clear cart only after order persistence, payment intent attachment, and idempotency commit succeed (best-effort).
             await ClearCartBestEffortAsync(request.CustomerId, orderId.Value);

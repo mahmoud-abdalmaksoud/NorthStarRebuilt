@@ -1,5 +1,7 @@
 using FluentValidation;
 using MediatR;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using NorthStar.Application.Catalog.Contracts;
 using NorthStar.Application.Wishlist.Abstractions;
 using NorthStar.Domain.Wishlist;
@@ -15,9 +17,11 @@ public sealed class AddWishlistItemValidator : WishlistRequestValidator<AddWishl
 }
 
 public sealed class AddWishlistItemHandler(IWishlistRepository repository, IWishlistUnitOfWork unitOfWork,
-    ICartProductCatalog catalog, WishlistOptions options)
+    ICartProductCatalog catalog, WishlistOptions options, ILogger<AddWishlistItemHandler>? logger = null)
     : IRequestHandler<AddWishlistItem, Result<WishlistMutationResult>>
 {
+    private readonly ILogger<AddWishlistItemHandler> _logger = logger ?? NullLogger<AddWishlistItemHandler>.Instance;
+
     public async Task<Result<WishlistMutationResult>> Handle(AddWishlistItem request, CancellationToken cancellationToken)
     {
         var wishlist = await repository.GetForUpdateAsync(request.CustomerId, cancellationToken);
@@ -31,7 +35,11 @@ public sealed class AddWishlistItemHandler(IWishlistRepository repository, IWish
         var target = wishlist ?? SavedWishlist.Create(request.CustomerId);
         var status = target.AddProduct(request.ProductId, options.MaxItems);
         if (status == AddProductStatus.CapacityReached)
+        {
+            _logger.LogWarning("Wishlist capacity limit reached. CustomerId={CustomerId}, MaxItems={MaxItems}",
+                request.CustomerId, options.MaxItems);
             return Result<WishlistMutationResult>.Failure(WishlistErrors.CapacityReached(options.MaxItems));
+        }
         if (status == AddProductStatus.AlreadySaved)
             return Result<WishlistMutationResult>.Failure(WishlistErrors.AlreadySaved);
 

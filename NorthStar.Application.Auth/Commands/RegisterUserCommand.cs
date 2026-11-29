@@ -1,5 +1,7 @@
 using FluentValidation;
 using MediatR;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using NorthStar.Application.Auth.Abstractions;
 
 namespace NorthStar.Application.Auth.Commands;
@@ -15,8 +17,24 @@ public sealed class RegisterUserValidator : AbstractValidator<RegisterUserComman
     }
 }
 
-public sealed class RegisterUserHandler(IAuthAccounts accounts) : IRequestHandler<RegisterUserCommand, Result<AuthUser>>
+public sealed class RegisterUserHandler(IAuthAccounts accounts, ILogger<RegisterUserHandler>? logger = null)
+    : IRequestHandler<RegisterUserCommand, Result<AuthUser>>
 {
-    public Task<Result<AuthUser>> Handle(RegisterUserCommand request, CancellationToken cancellationToken) =>
-        accounts.RegisterAsync(request.Email.Trim(), request.Password, cancellationToken);
+    private readonly ILogger<RegisterUserHandler> _logger = logger ?? NullLogger<RegisterUserHandler>.Instance;
+
+    public async Task<Result<AuthUser>> Handle(RegisterUserCommand request, CancellationToken cancellationToken)
+    {
+        var result = await accounts.RegisterAsync(request.Email.Trim(), request.Password, cancellationToken);
+        if (result.IsSuccess)
+        {
+            _logger.LogInformation("User account registered. TargetUserId={TargetUserId}", result.Value.Id);
+        }
+        else
+        {
+            _logger.LogWarning("User registration failed. ErrorCodes={ErrorCodes}",
+                string.Join(",", result.Errors.Select(e => e.Code)));
+        }
+
+        return result;
+    }
 }

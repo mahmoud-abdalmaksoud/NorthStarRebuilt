@@ -1,5 +1,7 @@
 using FluentValidation;
 using MediatR;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using NorthStar.Application.Inventory.Abstractions;
 using NorthStar.Application.Inventory.Queries;
 using NorthStar.Domain.Inventory;
@@ -41,15 +43,18 @@ public sealed class ReceiveStockCommandHandler(
     IInventoryItemRepository items,
     IStockMovementRepository movements,
     CatalogProductVerifier catalogVerifier,
-    TimeProvider timeProvider) : IRequestHandler<ReceiveStockCommand, Result<StockMutationResultDto>>
+    TimeProvider timeProvider,
+    ILogger<ReceiveStockCommandHandler>? logger = null) : IRequestHandler<ReceiveStockCommand, Result<StockMutationResultDto>>
 {
+    private readonly ILogger<ReceiveStockCommandHandler> _logger = logger ?? NullLogger<ReceiveStockCommandHandler>.Instance;
+
     public async Task<Result<StockMutationResultDto>> Handle(ReceiveStockCommand request, CancellationToken cancellationToken)
     {
         var catalogCheck = await catalogVerifier.VerifyExistsAsync(request.ProductId, request.ProductVariantId, cancellationToken);
         if (!catalogCheck.IsSuccess)
             return Result<StockMutationResultDto>.Failure(catalogCheck.Errors);
 
-        return await executor.ExecuteAsync(async ct =>
+        var result = await executor.ExecuteAsync(async ct =>
         {
             var warehouseId = WarehouseId.From(request.WarehouseId);
             var warehouse = await warehouses.GetByIdAsync(warehouseId, ct);
@@ -80,6 +85,22 @@ public sealed class ReceiveStockCommandHandler(
 
             return Result<StockMutationResultDto>.Success(MapResult(item, movement));
         }, cancellationToken);
+
+        if (result.IsSuccess)
+        {
+            _logger.LogInformation(
+                "Inventory stock received. ProductId={ProductId}, ProductVariantId={ProductVariantId}, WarehouseId={WarehouseId}, Quantity={Quantity}, OnHand={OnHand}, Available={Available}",
+                request.ProductId, request.ProductVariantId, request.WarehouseId, request.Quantity,
+                result.Value.OnHandQuantity, result.Value.AvailableQuantity);
+        }
+        else
+        {
+            _logger.LogWarning(
+                "Inventory stock receipt failed. ProductId={ProductId}, WarehouseId={WarehouseId}, Quantity={Quantity}, ErrorCodes={ErrorCodes}",
+                request.ProductId, request.WarehouseId, request.Quantity, string.Join(",", result.Errors.Select(e => e.Code)));
+        }
+
+        return result;
     }
 
     internal static StockMutationResultDto MapResult(InventoryItem item, StockMovement movement) => new(

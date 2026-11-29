@@ -1,5 +1,7 @@
 using FluentValidation;
 using MediatR;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using NorthStar.Application.Catalog.Common;
 using NorthStar.Domain.Products;
 using NorthStar.Domain.Products.ValueObjects;
@@ -16,13 +18,31 @@ public sealed class RestoreProductValidator : ProductCommandValidator<RestorePro
     }
 }
 
-public sealed class RestoreProductHandler(ProductCommandExecutor executor) : IRequestHandler<RestoreProduct, Result<ProductMutationResult>>
+public sealed class RestoreProductHandler(
+    ProductCommandExecutor executor,
+    ILogger<RestoreProductHandler>? logger = null) : IRequestHandler<RestoreProduct, Result<ProductMutationResult>>
 {
-    public Task<Result<ProductMutationResult>> Handle(RestoreProduct request, CancellationToken cancellationToken) =>
-        executor.ApplyAsync(request.ProductId, request.ExpectedVersion, product =>
+    private readonly ILogger<RestoreProductHandler> _logger = logger ?? NullLogger<RestoreProductHandler>.Instance;
+
+    public async Task<Result<ProductMutationResult>> Handle(RestoreProduct request, CancellationToken cancellationToken)
+    {
+        var result = await executor.ApplyAsync(request.ProductId, request.ExpectedVersion, product =>
         {
             if (!product.IsDeleted) return Result<Guid?>.Failure(Error.Conflict("catalog.not_deleted", "The product is not deleted."));
             product.Restore();
             return CommandResult.Ok();
         }, cancellationToken, includeDeleted: true);
+
+        if (result.IsSuccess)
+        {
+            _logger.LogInformation("Product restored. ProductId={ProductId}", request.ProductId);
+        }
+        else
+        {
+            _logger.LogWarning("Product restore failed. ProductId={ProductId}, ErrorCodes={ErrorCodes}",
+                request.ProductId, string.Join(",", result.Errors.Select(e => e.Code)));
+        }
+
+        return result;
+    }
 }

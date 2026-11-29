@@ -32,6 +32,12 @@ public static class ApiHttpErrors
         problem.Type ??= "about:blank";
         problem.Instance ??= context.Request.Path;
         problem.Extensions.TryAdd("traceId", Activity.Current?.Id ?? context.TraceIdentifier);
+        if (context.Items.TryGetValue("NorthStar.CorrelationId", out var correlationIdObj) &&
+            correlationIdObj is string correlationId &&
+            !string.IsNullOrWhiteSpace(correlationId))
+        {
+            problem.Extensions.TryAdd("correlationId", correlationId);
+        }
         problem.Extensions.TryAdd("errors", new[]
         {
             new ApiError("http." + problem.Status,

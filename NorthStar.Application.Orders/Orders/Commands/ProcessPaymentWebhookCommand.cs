@@ -52,26 +52,49 @@ internal sealed class ProcessPaymentWebhookCommandHandler(
         var verification = paymentGateway.VerifyWebhook(
             request.RawPayload, request.SignatureHeader, request.TimestampHeader, now);
         if (!verification.IsSuccess)
+        {
+            logger.LogWarning("Payment webhook verification failed. ErrorCodes={ErrorCodes}",
+                string.Join(",", verification.Errors.Select(e => e.Code)));
             return Result<PaymentWebhookResultDto>.Failure(verification.Errors);
+        }
 
         var webhookEvent = verification.Value;
 
         // Step 2: Deduplicate provider webhook events to prevent duplicate processing.
         if (await processedEvents.ExistsAsync(webhookEvent.Provider, webhookEvent.ProviderEventId, cancellationToken))
         {
+            logger.LogDebug("Duplicate payment webhook ignored. Provider={PaymentProvider}, EventId={EventId}, EventType={EventType}, OrderId={OrderId}",
+                webhookEvent.Provider, webhookEvent.ProviderEventId, webhookEvent.EventType, webhookEvent.OrderId);
             return Result<PaymentWebhookResultDto>.Success(new PaymentWebhookResultDto(
                 webhookEvent.ProviderEventId, webhookEvent.EventType, webhookEvent.OrderId, Duplicate: true, Processed: false,
                 Note: "Event already processed."));
         }
 
         // Step 3: Route by verified event type. Each branch records deduplication atomically with its state transition.
-        return webhookEvent.EventType switch
+        var webhookResult = webhookEvent.EventType switch
         {
             PaymentWebhookEventTypes.PaymentSucceeded => await HandlePaymentSucceededAsync(webhookEvent, cancellationToken),
             PaymentWebhookEventTypes.PaymentFailed => await HandlePaymentFailedAsync(webhookEvent, cancellationToken),
             PaymentWebhookEventTypes.PaymentRefunded => await HandlePaymentRefundedAsync(webhookEvent, cancellationToken),
             _ => await HandleUnsupportedEventAsync(webhookEvent, cancellationToken)
         };
+
+        if (webhookResult.IsSuccess)
+        {
+            logger.LogInformation(
+                "Payment webhook processed. Provider={PaymentProvider}, EventId={EventId}, EventType={EventType}, OrderId={OrderId}, Processed={Processed}, Duplicate={Duplicate}",
+                webhookEvent.Provider, webhookEvent.ProviderEventId, webhookEvent.EventType, webhookEvent.OrderId,
+                webhookResult.Value.Processed, webhookResult.Value.Duplicate);
+        }
+        else
+        {
+            logger.LogWarning(
+                "Payment webhook processing failed. Provider={PaymentProvider}, EventId={EventId}, EventType={EventType}, OrderId={OrderId}, ErrorCodes={ErrorCodes}",
+                webhookEvent.Provider, webhookEvent.ProviderEventId, webhookEvent.EventType, webhookEvent.OrderId,
+                string.Join(",", webhookResult.Errors.Select(e => e.Code)));
+        }
+
+        return webhookResult;
     }
 
     private async Task<Result<PaymentWebhookResultDto>> HandleUnsupportedEventAsync(

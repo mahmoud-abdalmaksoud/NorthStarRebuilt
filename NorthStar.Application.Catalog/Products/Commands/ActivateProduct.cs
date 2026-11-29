@@ -1,5 +1,7 @@
 using FluentValidation;
 using MediatR;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using NorthStar.Application.Catalog.Common;
 using NorthStar.Domain.Products;
 using NorthStar.Domain.Products.ValueObjects;
@@ -16,12 +18,25 @@ public sealed class ActivateProductValidator : ProductCommandValidator<ActivateP
     }
 }
 
-public sealed class ActivateProductHandler(ProductCommandExecutor executor) : IRequestHandler<ActivateProduct, Result<ProductMutationResult>>
+public sealed class ActivateProductHandler(
+    ProductCommandExecutor executor,
+    ILogger<ActivateProductHandler>? logger = null) : IRequestHandler<ActivateProduct, Result<ProductMutationResult>>
 {
-    public Task<Result<ProductMutationResult>> Handle(ActivateProduct request, CancellationToken cancellationToken) =>
-        executor.ApplyAsync(request.ProductId, request.ExpectedVersion, product =>
+    private readonly ILogger<ActivateProductHandler> _logger = logger ?? NullLogger<ActivateProductHandler>.Instance;
+
+    public async Task<Result<ProductMutationResult>> Handle(ActivateProduct request, CancellationToken cancellationToken)
+    {
+        var result = await executor.ApplyAsync(request.ProductId, request.ExpectedVersion, product =>
         {
             product.Activate();
             return CommandResult.Ok();
         }, cancellationToken);
+
+        if (result.IsSuccess)
+        {
+            _logger.LogInformation("Product activated. ProductId={ProductId}", request.ProductId);
+        }
+
+        return result;
+    }
 }

@@ -47,6 +47,11 @@ internal static class DependencyInjection
             {
                 if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
                     context.HttpContext.Response.Headers.RetryAfter = Math.Ceiling(retryAfter.TotalSeconds).ToString(CultureInfo.InvariantCulture);
+                var logger = context.HttpContext.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("NorthStarRebuilt.Authentication.RateLimiting");
+                logger?.LogWarning(
+                    "Rate limit rejected request for {RequestMethod} {RequestPath}.",
+                    context.HttpContext.Request.Method,
+                    context.HttpContext.Request.Path.Value);
                 return ValueTask.CompletedTask;
             };
         });

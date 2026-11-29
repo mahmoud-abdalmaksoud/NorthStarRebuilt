@@ -1,5 +1,7 @@
 using FluentValidation;
 using MediatR;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using NorthStar.Application.Auth.Abstractions;
 
 namespace NorthStar.Application.Auth.Commands;
@@ -16,8 +18,24 @@ public sealed class ChangePasswordValidator : AbstractValidator<ChangePasswordCo
     }
 }
 
-public sealed class ChangePasswordHandler(IAuthAccounts accounts) : IRequestHandler<ChangePasswordCommand, Result<Unit>>
+public sealed class ChangePasswordHandler(IAuthAccounts accounts, ILogger<ChangePasswordHandler>? logger = null)
+    : IRequestHandler<ChangePasswordCommand, Result<Unit>>
 {
-    public Task<Result<Unit>> Handle(ChangePasswordCommand request, CancellationToken cancellationToken) =>
-        accounts.ChangePasswordAsync(request.UserId, request.CurrentPassword, request.NewPassword, cancellationToken);
+    private readonly ILogger<ChangePasswordHandler> _logger = logger ?? NullLogger<ChangePasswordHandler>.Instance;
+
+    public async Task<Result<Unit>> Handle(ChangePasswordCommand request, CancellationToken cancellationToken)
+    {
+        var result = await accounts.ChangePasswordAsync(request.UserId, request.CurrentPassword, request.NewPassword, cancellationToken);
+        if (result.IsSuccess)
+        {
+            _logger.LogInformation("User password changed successfully. SubjectId={SubjectId}", request.UserId);
+        }
+        else
+        {
+            _logger.LogWarning("User password change failed. SubjectId={SubjectId}, ErrorCodes={ErrorCodes}",
+                request.UserId, string.Join(",", result.Errors.Select(e => e.Code)));
+        }
+
+        return result;
+    }
 }

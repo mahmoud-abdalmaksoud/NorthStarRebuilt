@@ -63,6 +63,9 @@ internal sealed class CancelOrderCommandHandler(
         if (!result.IsSuccess)
             return result;
 
+        logger.LogInformation("Order cancelled. OrderId={OrderId}, ActorUserId={ActorUserId}, IsAdmin={IsAdmin}",
+            request.OrderId, request.ActorUserId, request.IsAdmin);
+
         // Release inventory reservation and cancel payment intent outside the Orders DB transaction.
         if (reservationToRelease.HasValue)
         {

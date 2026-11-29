@@ -1,5 +1,7 @@
 using FluentValidation;
 using MediatR;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using NorthStar.Application.Catalog.Common;
 using NorthStar.Application.Catalog.Contracts;
 using NorthStar.Domain.Products;
@@ -17,8 +19,13 @@ public sealed class DeactivateProductValidator : ProductCommandValidator<Deactiv
     }
 }
 
-public sealed class DeactivateProductHandler(ProductCommandExecutor executor, IPublisher publisher) : IRequestHandler<DeactivateProduct, Result<ProductMutationResult>>
+public sealed class DeactivateProductHandler(
+    ProductCommandExecutor executor,
+    IPublisher publisher,
+    ILogger<DeactivateProductHandler>? logger = null) : IRequestHandler<DeactivateProduct, Result<ProductMutationResult>>
 {
+    private readonly ILogger<DeactivateProductHandler> _logger = logger ?? NullLogger<DeactivateProductHandler>.Instance;
+
     public async Task<Result<ProductMutationResult>> Handle(DeactivateProduct request, CancellationToken cancellationToken)
     {
         var result = await executor.ApplyAsync(request.ProductId, request.ExpectedVersion, product =>
@@ -28,7 +35,10 @@ public sealed class DeactivateProductHandler(ProductCommandExecutor executor, IP
         }, cancellationToken);
 
         if (result.IsSuccess)
+        {
+            _logger.LogInformation("Product deactivated. ProductId={ProductId}", request.ProductId);
             await publisher.Publish(new ProductDeactivatedIntegrationEvent(request.ProductId, DateTime.UtcNow), cancellationToken);
+        }
 
         return result;
     }

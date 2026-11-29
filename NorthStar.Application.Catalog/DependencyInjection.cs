@@ -1,6 +1,9 @@
 using FluentValidation;
 using MediatR;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using NorthStar.Application.Catalog.Common;
 using NorthStar.Application.Catalog.Products.Commands;
 
@@ -10,6 +13,7 @@ public static class DependencyInjection
 {
     public static IServiceCollection AddCatalogApplication(this IServiceCollection services)
     {
+        services.TryAddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         services.AddMediatR(configuration =>
         {
             configuration.RegisterServicesFromAssemblyContaining<CreateProduct>();
