@@ -3,20 +3,25 @@ using NorthStar.Api.Cart;
 using NorthStar.Api.Catalog;
 using NorthStar.Api.Common;
 using NorthStar.Api.Inventory;
+using NorthStar.Api.Orders;
 using NorthStar.Api.Wishlist;
 using NorthStar.Application.Auth;
 using NorthStar.Application.Cart;
 using NorthStar.Application.Catalog;
 using NorthStar.Application.Inventory;
+using NorthStar.Application.Orders;
 using NorthStar.Application.Wishlist;
 using NorthStar.Infrastructure.Auth;
 using NorthStar.Infrastructure.Cart;
 using NorthStar.Infrastructure.Catalog;
 using NorthStar.Infrastructure.Inventory;
+using NorthStar.Infrastructure.Orders;
+using NorthStar.Infrastructure.Orders.Payments;
 using NorthStar.Infrastructure.Wishlist;
 using NorthStar.Persistence.Cart;
 using NorthStar.Persistence.Catalog;
 using NorthStar.Persistence.Inventory;
+using NorthStar.Persistence.Orders;
 using NorthStar.Persistence.Wishlist;
 using NorthStarRebuilt.Authentication;
 using NorthStarRebuilt.HealthChecks;
@@ -34,10 +39,11 @@ public class Program
         const string InitializeCart = "--initialize-cart";
         const string InitializeWishlist = "--initialize-wishlist";
         const string InitializeInventory = "--initialize-inventory";
+        const string InitializeOrders = "--initialize-orders";
         const string ProvisionRoles = "--provision-auth-roles";
         const string ProvisionAdmin = "--provision-auth-admin";
         var commands = args.Where(arg => arg is InitializeCatalog or InitializeCart or InitializeWishlist
-            or InitializeInventory or ProvisionRoles or ProvisionAdmin).ToArray();
+            or InitializeInventory or InitializeOrders or ProvisionRoles or ProvisionAdmin).ToArray();
         if (commands.Length > 1)
             throw new InvalidOperationException("Run one provisioning or initialization command at a time.");
 
@@ -48,15 +54,20 @@ public class Program
         builder.Services.AddCartApplication();
         builder.Services.AddWishlistApplication(builder.Configuration.GetValue("Wishlist:MaxItems", WishlistOptions.DefaultMaxItems));
         builder.Services.AddInventoryApplication(builder.Configuration.GetSection(InventoryOptions.SectionName).Get<InventoryOptions>());
+        builder.Services.AddOrdersApplication(builder.Configuration.GetSection(OrdersOptions.SectionName).Get<OrdersOptions>());
         builder.Services.AddCatalogInfrastructure(builder.Configuration);
         var connectionString = builder.Configuration.GetConnectionString("Catalog")!;
         builder.Services.AddAuthInfrastructure(connectionString, builder.Configuration);
         builder.Services.AddCartInfrastructure(connectionString);
         builder.Services.AddWishlistInfrastructure(connectionString);
         builder.Services.AddInventoryInfrastructure(connectionString);
+        builder.Services.AddOrdersInfrastructure(
+            connectionString,
+            builder.Configuration.GetSection(PaymentGatewayOptions.SectionName).Get<PaymentGatewayOptions>(),
+            builder.Environment.IsDevelopment());
         builder.Services.AddApiHealthChecks();
         builder.Services.AddApiAuthentication(builder.Configuration);
-        builder.Services.AddControllers().AddCatalogApi().AddAuthApi().AddCartApi().AddWishlistApi().AddInventoryApi().ConfigureApiBehaviorOptions(options =>
+        builder.Services.AddControllers().AddCatalogApi().AddAuthApi().AddCartApi().AddWishlistApi().AddInventoryApi().AddOrdersApi().ConfigureApiBehaviorOptions(options =>
             options.InvalidModelStateResponseFactory = ApiHttpErrors.FromModelState);
         builder.Services.AddProblemDetails(options =>
             options.CustomizeProblemDetails = context => ApiHttpErrors.Enrich(context.HttpContext, context.ProblemDetails));
@@ -66,7 +77,7 @@ public class Program
             .AddDocumentTransformer<BearerOpenApiTransformer>()
             .AddOperationTransformer<BearerOpenApiTransformer>()
             .AddOperationTransformer<CatalogOperationTransformer>());
-
+        
         await using var app = builder.Build();
         if (command == InitializeCatalog)
         {
@@ -106,6 +117,16 @@ public class Program
             var database = scope.ServiceProvider.GetRequiredService<InventoryDbContext>();
             await database.Database.MigrateAsync();
             Console.WriteLine("Inventory migrations applied.");
+            return;
+        }
+        if (command == InitializeOrders)
+        {
+            if (!app.Environment.IsDevelopment())
+                throw new InvalidOperationException("Orders initialization is only available in Development.");
+            await using var scope = app.Services.CreateAsyncScope();
+            var database = scope.ServiceProvider.GetRequiredService<OrdersDbContext>();
+            await database.Database.MigrateAsync();
+            Console.WriteLine("Orders migrations applied.");
             return;
         }
         if (command is ProvisionRoles or ProvisionAdmin)

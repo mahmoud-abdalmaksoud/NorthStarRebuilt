@@ -196,13 +196,14 @@ internal sealed class InventoryReadRepository(InventoryDbContext context) : IInv
                 g.Key.ProductVariantId,
                 TotalOnHand = g.Sum(i => i.OnHandQuantity),
                 TotalReserved = g.Sum(i => i.ReservedQuantity),
-                TotalAvailable = g.Sum(i => EF.Property<int>(i, InventoryItemConfiguration.AvailableQuantityShadowProperty))
+                TotalAvailable = g.Sum(i => EF.Property<int>(i, InventoryItemConfiguration.AvailableQuantityShadowProperty)),
+                MaxSingleWarehouseAvailable = g.Max(i => EF.Property<int>(i, InventoryItemConfiguration.AvailableQuantityShadowProperty))
             }).ToListAsync(cancellationToken);
 
         return grouped.ToDictionary(
             row => new ProductStockKey(row.ProductId, row.ProductVariantId),
             row => new ProductStockAvailability(
-                row.ProductId, row.ProductVariantId, row.TotalOnHand, row.TotalReserved, row.TotalAvailable, row.TotalAvailable > 0));
+                row.ProductId, row.ProductVariantId, row.TotalOnHand, row.TotalReserved, row.TotalAvailable, row.TotalAvailable > 0, row.MaxSingleWarehouseAvailable));
     }
 
     public async Task<InventoryPagedResult<StockMovementDto>> GetStockMovementsAsync(

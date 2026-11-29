@@ -10,7 +10,16 @@ public sealed record ProductStockAvailability(
     int TotalOnHand,
     int TotalReserved,
     int TotalAvailable,
-    bool IsInStock);
+    bool IsInStock,
+    int? MaxSingleWarehouseAvailable = null)
+{
+    /// <summary>
+    /// Maximum quantity currently fulfillable from a single active warehouse, matching
+    /// single-warehouse reservation allocation rules. Falls back to <see cref="TotalAvailable"/>
+    /// when a caller or test fixture does not populate per-warehouse maxima.
+    /// </summary>
+    public int FulfillableAvailable => MaxSingleWarehouseAvailable ?? TotalAvailable;
+}
 
 /// <summary>
 /// Public read contract allowing Cart, Wishlist, and Order modules to query authoritative stock availability

@@ -28,6 +28,7 @@ public static class DependencyInjection
         services.AddScoped<ICatalogUnitOfWork, CatalogUnitOfWork>();
         services.AddScoped<IProductReadRepository, ProductReadRepository>();
         services.AddScoped<ICartProductCatalog, CartProductCatalog>();
+        services.AddScoped<IOrderProductCatalog, OrderProductCatalog>();
         return services;
     }
 }
