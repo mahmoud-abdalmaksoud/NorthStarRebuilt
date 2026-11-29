@@ -129,6 +129,10 @@ public static class SerilogSetup
 
         options.GetLevel = (httpContext, _, exception) =>
         {
+            if (httpContext.Response.StatusCode == StatusCodes.Status499ClientClosedRequest ||
+                (httpContext.RequestAborted.IsCancellationRequested && exception is OperationCanceledException))
+                return LogEventLevel.Debug;
+
             if (exception is not null || httpContext.Response.StatusCode >= StatusCodes.Status500InternalServerError)
                 return LogEventLevel.Error;
 

@@ -59,22 +59,40 @@ public sealed partial class CorrelationIdMiddleware(RequestDelegate next)
 /// Captures the authenticated user's subject identifier after authentication runs and propagates it
 /// into the scoped <see cref="CorrelationContext"/>, Serilog <see cref="LogContext"/>, and active <see cref="Activity"/>.
 /// </summary>
-public sealed class UserContextLoggingMiddleware(RequestDelegate next)
+public sealed class UserContextLoggingMiddleware(
+    RequestDelegate next,
+    ILogger<UserContextLoggingMiddleware> logger)
 {
     public async Task InvokeAsync(HttpContext httpContext, CorrelationContext correlationContext)
     {
-        var userId = RequestContextEnricher.ExtractUserId(httpContext.User);
-        if (!string.IsNullOrWhiteSpace(userId))
+        try
         {
-            correlationContext.SetUserId(userId);
-            Activity.Current?.SetTag("enduser.id", userId);
-            using (LogContext.PushProperty("UserId", userId))
+            var userId = RequestContextEnricher.ExtractUserId(httpContext.User);
+            if (!string.IsNullOrWhiteSpace(userId))
             {
-                await next(httpContext);
-                return;
+                correlationContext.SetUserId(userId);
+                Activity.Current?.SetTag("enduser.id", userId);
+                using (LogContext.PushProperty("UserId", userId))
+                {
+                    await next(httpContext);
+                    return;
+                }
+            }
+
+            await next(httpContext);
+        }
+        catch (OperationCanceledException) when (httpContext.RequestAborted.IsCancellationRequested)
+        {
+            logger.LogDebug(
+                "Client aborted HTTP {RequestMethod} {RequestPath}. CorrelationId={CorrelationId}",
+                httpContext.Request.Method,
+                httpContext.Request.Path.Value,
+                correlationContext.CorrelationId);
+
+            if (!httpContext.Response.HasStarted)
+            {
+                httpContext.Response.StatusCode = StatusCodes.Status499ClientClosedRequest;
             }
         }
-
-        await next(httpContext);
     }
 }
