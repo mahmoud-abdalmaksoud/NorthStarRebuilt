@@ -1,11 +1,14 @@
 using System.Data;
 using System.Diagnostics;
+using Microsoft.AspNetCore.Diagnostics;
+using Microsoft.AspNetCore.Mvc.Controllers;
 using Microsoft.Data.SqlClient;
 using NorthStarRebuilt.Logging.Configuration;
 using NorthStarRebuilt.Logging.Enrichers;
 using NorthStarRebuilt.Logging.Middleware;
 using NorthStarRebuilt.Logging.Security;
 using Serilog;
+using Serilog.Configuration;
 using Serilog.Debugging;
 using Serilog.Events;
 using Serilog.Sinks.MSSqlServer;
@@ -123,9 +126,41 @@ public static class SerilogSetup
         };
     }
 
+    public static BatchingOptions CreateSqlServerBatchingOptions(DatabaseLoggingOptions options)
+    {
+        var batchLimit = Math.Clamp(options.BatchPostingLimit, 1, 1000);
+        var batchPeriodSeconds = Math.Clamp(options.BatchPeriodSeconds, 1, 60);
+        var queueLimit = Math.Clamp(options.QueueLimit, 100, 100_000);
+        var retryTimeLimitSeconds = Math.Clamp(options.RetryTimeLimitSeconds, 5, 300);
+
+        return new BatchingOptions
+        {
+            BatchSizeLimit = batchLimit,
+            BufferingTimeLimit = TimeSpan.FromSeconds(batchPeriodSeconds),
+            QueueLimit = queueLimit,
+            EagerlyEmitFirstEvent = options.EagerlyEmitFirstEvent,
+            RetryTimeLimit = TimeSpan.FromSeconds(retryTimeLimitSeconds)
+        };
+    }
+
+    public static (string? EndpointName, string? ControllerName, string? ActionName) ExtractEndpointMetadata(HttpContext httpContext)
+    {
+        // ExceptionHandlerMiddleware clears HttpContext.GetEndpoint() when handling an error
+        // and preserves the originating endpoint on IExceptionHandlerFeature.Endpoint.
+        var endpoint = httpContext.GetEndpoint()
+            ?? httpContext.Features.Get<IExceptionHandlerFeature>()?.Endpoint;
+        if (endpoint is null) return (null, null, null);
+
+        var controllerAction = endpoint.Metadata.GetMetadata<ControllerActionDescriptor>();
+        var endpointName = endpoint.Metadata.GetMetadata<IEndpointNameMetadata>()?.EndpointName
+            ?? endpoint.DisplayName;
+
+        return (endpointName, controllerAction?.ControllerName, controllerAction?.ActionName);
+    }
+
     public static void ConfigureRequestLogging(Serilog.AspNetCore.RequestLoggingOptions options)
     {
-        options.MessageTemplate = "HTTP {RequestMethod} {RequestPath} responded {StatusCode} in {Elapsed:0.0000} ms";
+        options.MessageTemplate = "HTTP {RequestMethod} {RequestPath} responded {StatusCode} in {Elapsed:0.0000} ms | CacheStatus: {CacheStatus}";
 
         options.GetLevel = (httpContext, _, exception) =>
         {
@@ -156,6 +191,47 @@ public static class SerilogSetup
             diagnosticContext.Set("RequestPath", httpContext.Request.Path.Value ?? "/");
             diagnosticContext.Set("StatusCode", httpContext.Response.StatusCode);
 
+            if (!string.IsNullOrWhiteSpace(httpContext.Request.Scheme))
+            {
+                diagnosticContext.Set("RequestScheme", httpContext.Request.Scheme);
+            }
+
+            if (httpContext.Request.Host.HasValue)
+            {
+                diagnosticContext.Set("RequestHost", httpContext.Request.Host.Value);
+            }
+
+            var contentType = !string.IsNullOrWhiteSpace(httpContext.Response.ContentType)
+                ? httpContext.Response.ContentType
+                : httpContext.Request.ContentType;
+            if (!string.IsNullOrWhiteSpace(contentType))
+            {
+                diagnosticContext.Set("ContentType", contentType);
+            }
+
+            // Record client IP strictly from the network connection (never untrusted X-Forwarded-For).
+            var clientIp = httpContext.Connection.RemoteIpAddress?.ToString();
+            if (!string.IsNullOrWhiteSpace(clientIp))
+            {
+                diagnosticContext.Set("ClientIP", clientIp);
+            }
+
+            var (endpointName, controllerName, actionName) = ExtractEndpointMetadata(httpContext);
+            if (!string.IsNullOrWhiteSpace(endpointName))
+            {
+                diagnosticContext.Set("EndpointName", endpointName);
+            }
+
+            if (!string.IsNullOrWhiteSpace(controllerName))
+            {
+                diagnosticContext.Set("ControllerName", controllerName);
+            }
+
+            if (!string.IsNullOrWhiteSpace(actionName))
+            {
+                diagnosticContext.Set("ActionName", actionName);
+            }
+
             if (httpContext.Items.TryGetValue(CorrelationIdMiddleware.CorrelationIdItemKey, out var correlationObj) &&
                 correlationObj is string correlationId &&
                 !string.IsNullOrWhiteSpace(correlationId))
@@ -169,7 +245,22 @@ public static class SerilogSetup
                 diagnosticContext.Set("TraceId", traceId);
             }
 
-            var userId = RequestContextEnricher.ExtractUserId(httpContext.User);
+            if (!string.IsNullOrWhiteSpace(httpContext.TraceIdentifier))
+            {
+                diagnosticContext.Set("RequestId", httpContext.TraceIdentifier);
+            }
+
+            var cacheObservation = ResponseCachingObservabilityExtensions.GetObservation(httpContext);
+            diagnosticContext.Set("CacheStatus", cacheObservation.Status);
+            if (!string.IsNullOrWhiteSpace(cacheObservation.Reason))
+            {
+                diagnosticContext.Set("CacheReason", cacheObservation.Reason);
+            }
+
+            var userId = RequestContextEnricher.ExtractUserId(httpContext.User)
+                ?? (httpContext.Items.TryGetValue(UserContextLoggingMiddleware.UserIdItemKey, out var userObj)
+                    ? userObj as string
+                    : null);
             if (!string.IsNullOrWhiteSpace(userId))
             {
                 diagnosticContext.Set("UserId", userId);
@@ -204,12 +295,18 @@ public static class SerilogSetup
             }
 
             var sinkOptions = CreateSqlServerSinkOptions(dbOptions);
+            var batchingOptions = CreateSqlServerBatchingOptions(dbOptions);
             var columnOptions = CreateSqlServerColumnOptions();
 
-            loggerConfiguration.WriteTo.MSSqlServer(
+            var sqlSink = new MSSqlServerSink(
                 connectionString: builder.ConnectionString,
                 sinkOptions: sinkOptions,
-                columnOptions: columnOptions,
+                formatProvider: null,
+                columnOptions: columnOptions);
+
+            loggerConfiguration.WriteTo.Sink(
+                sqlSink,
+                batchingOptions,
                 restrictedToMinimumLevel: minLevel);
         }
         catch (Exception ex)

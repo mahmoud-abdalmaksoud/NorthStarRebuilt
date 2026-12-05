@@ -36,6 +36,11 @@ public sealed class ActivateProductHandler(
         {
             _logger.LogInformation("Product activated. ProductId={ProductId}", request.ProductId);
         }
+        else
+        {
+            _logger.LogWarning("Product activation failed. ProductId={ProductId}, ErrorCodes={ErrorCodes}",
+                request.ProductId, string.Join(",", result.Errors.Select(e => e.Code)));
+        }
 
         return result;
     }

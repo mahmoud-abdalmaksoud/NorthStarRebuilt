@@ -12,14 +12,16 @@ internal sealed class SqlServerTestDatabase : IAsyncDisposable
     // Database creation/removal can outlast SqlClient's 30-second default on LocalDB.
     // This affects fixture DDL only, not application command/query timeouts.
     private const int DatabaseDdlTimeoutSeconds = 120;
+    private const string LocalDbProbeConnection =
+        "Server=(localdb)\\MSSQLLocalDB;Database=master;Integrated Security=True;TrustServerCertificate=True;Connect Timeout=10";
     private const string LocalDbConnection =
-        "Server=(localdb)\\MSSQLLocalDB;Database=master;Integrated Security=True;TrustServerCertificate=True;Connect Timeout=3";
+        "Server=(localdb)\\MSSQLLocalDB;Database=master;Integrated Security=True;TrustServerCertificate=True;Connect Timeout=60";
 
     private static readonly Lazy<bool> LocalDbAvailable = new(() =>
     {
         try
         {
-            using var connection = new SqlConnection(LocalDbConnection);
+            using var connection = new SqlConnection(LocalDbProbeConnection);
             connection.Open();
             return true;
         }

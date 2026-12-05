@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using NorthStar.Application.Catalog.Abstractions;
 using NorthStar.Application.Catalog.Common;
 using NorthStar.Domain.Products;
@@ -5,8 +7,12 @@ using NorthStar.Domain.Products.ValueObjects;
 
 namespace NorthStar.Application.Catalog.Products.Commands;
 
-public sealed class ProductCommandExecutor(IProductWriteRepository repository, ICatalogUnitOfWork unitOfWork)
+public sealed class ProductCommandExecutor(
+    IProductWriteRepository repository,
+    ICatalogUnitOfWork unitOfWork,
+    ILogger<ProductCommandExecutor>? logger = null)
 {
+    private readonly ILogger<ProductCommandExecutor> _logger = logger ?? NullLogger<ProductCommandExecutor>.Instance;
     public Task<Result<ProductMutationResult>> ApplyAsync(Guid productId, string expectedVersion,
         Func<Product, Result<Guid?>> change, CancellationToken cancellationToken, bool includeDeleted = false) =>
         ApplyAsync(productId, expectedVersion, (product, _) => Task.FromResult(change(product)), cancellationToken, includeDeleted);
@@ -31,6 +37,7 @@ public sealed class ProductCommandExecutor(IProductWriteRepository repository, I
         catch (CatalogWriteConflictException exception)
         {
             await unitOfWork.RollbackAsync(CancellationToken.None);
+            _logger.LogWarning("Catalog create conflicted with write constraint. ErrorCode={ErrorCode}", exception.Code);
             return Conflict(exception);
         }
         catch
@@ -58,6 +65,7 @@ public sealed class ProductCommandExecutor(IProductWriteRepository repository, I
             if (!repository.GetVersion(product).AsSpan().SequenceEqual(version))
             {
                 await unitOfWork.RollbackAsync(CancellationToken.None);
+                _logger.LogWarning("Catalog optimistic concurrency mismatch detected. ProductId={ProductId}", productId);
                 return Result<ProductMutationResult>.Failure(
                     Error.Conflict("catalog.concurrency", "The product changed. Reload it before submitting another command."));
             }
@@ -76,6 +84,8 @@ public sealed class ProductCommandExecutor(IProductWriteRepository repository, I
         catch (CatalogWriteConflictException exception)
         {
             await unitOfWork.RollbackAsync(CancellationToken.None);
+            _logger.LogWarning("Catalog update conflicted with write constraint. ProductId={ProductId}, ErrorCode={ErrorCode}",
+                productId, exception.Code);
             return Conflict(exception);
         }
         catch

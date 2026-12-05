@@ -23,12 +23,14 @@
     <ProjectReference Include="../NorthStar.Api.Catalog/NorthStar.Api.Catalog.csproj" />
     <ProjectReference Include="../NorthStar.Api.Inventory/NorthStar.Api.Inventory.csproj" />
     <ProjectReference Include="../NorthStar.Api.Orders/NorthStar.Api.Orders.csproj" />
+    <ProjectReference Include="../NorthStar.Api.Payments/NorthStar.Api.Payments.csproj" />
     <ProjectReference Include="../NorthStar.Api.Wishlist/NorthStar.Api.Wishlist.csproj" />
     <ProjectReference Include="../NorthStar.Infrastructure.Auth/NorthStar.Infrastructure.Auth.csproj" />
     <ProjectReference Include="../NorthStar.Infrastructure.Cart/NorthStar.Infrastructure.Cart.csproj" />
     <ProjectReference Include="../NorthStar.Infrastructure.Catalog/NorthStar.Infrastructure.Catalog.csproj" />
     <ProjectReference Include="../NorthStar.Infrastructure.Inventory/NorthStar.Infrastructure.Inventory.csproj" />
     <ProjectReference Include="../NorthStar.Infrastructure.Orders/NorthStar.Infrastructure.Orders.csproj" />
+    <ProjectReference Include="../NorthStar.Infrastructure.Payments/NorthStar.Infrastructure.Payments.csproj" />
     <ProjectReference Include="../NorthStar.Infrastructure.Wishlist/NorthStar.Infrastructure.Wishlist.csproj" />
     <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.14" />
     <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.14" />

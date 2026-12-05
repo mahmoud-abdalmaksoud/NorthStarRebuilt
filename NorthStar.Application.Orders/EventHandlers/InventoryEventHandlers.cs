@@ -41,17 +41,24 @@ public sealed class InventoryEventHandlers(
                 return Result<bool>.Success(true);
             }, cancellationToken);
 
-            if (outcome.IsSuccess && outcome.Value && !string.IsNullOrWhiteSpace(paymentIntentToCancel))
+            if (outcome.IsSuccess && outcome.Value)
             {
-                try
+                logger.LogInformation(
+                    "Order auto-cancelled after stock reservation expired. OrderId={OrderId}, ReservationId={ReservationId}",
+                    notification.OrderId, notification.ReservationId);
+
+                if (!string.IsNullOrWhiteSpace(paymentIntentToCancel))
                 {
-                    await paymentGateway.CancelPaymentIntentAsync(paymentIntentToCancel, CancellationToken.None);
-                }
-                catch (Exception exception)
-                {
-                    logger.LogWarning(exception,
-                        "Order {OrderId} cancelled after reservation expiration, but cancelling payment intent {PaymentIntentId} failed.",
-                        notification.OrderId, paymentIntentToCancel);
+                    try
+                    {
+                        await paymentGateway.CancelPaymentIntentAsync(paymentIntentToCancel, CancellationToken.None);
+                    }
+                    catch (Exception exception)
+                    {
+                        logger.LogWarning(exception,
+                            "Order {OrderId} cancelled after reservation expiration, but cancelling payment intent {PaymentIntentId} failed.",
+                            notification.OrderId, paymentIntentToCancel);
+                    }
                 }
             }
         }

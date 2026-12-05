@@ -1,10 +1,11 @@
 using System.Text.RegularExpressions;
+using NorthStar.Application.Common;
 
 namespace NorthStarRebuilt.Logging.Security;
 
 public static partial class SensitiveDataMasker
 {
-    public const string RedactedValue = "[REDACTED]";
+    public const string RedactedValue = LogDataMasker.RedactedValue;
 
     private static readonly string[] SensitiveKeyFragments =
     [
@@ -69,6 +70,7 @@ public static partial class SensitiveDataMasker
         "signature",
         "xsignature",
         "xwebhooksignature",
+        "stripesignature",
         "xapikey"
     };
 
@@ -98,6 +100,7 @@ public static partial class SensitiveDataMasker
 
         var result = BearerTokenRegex().Replace(value, "Bearer " + RedactedValue);
         result = JwtRegex().Replace(result, RedactedValue);
+        result = StripeSecretRegex().Replace(result, RedactedValue);
         result = KeyValueSecretRegex().Replace(result, match => match.Groups[1].Value + RedactedValue);
         result = CreditCardRegex().Replace(result, match =>
         {
@@ -110,18 +113,50 @@ public static partial class SensitiveDataMasker
         return result;
     }
 
-    public static string MaskEmail(string? email)
+    public static string MaskEmail(string? email) => LogDataMasker.MaskEmail(email);
+
+    /// <summary>
+    /// Returns the original exception unchanged when no secret patterns appear in its serialized form;
+    /// otherwise returns a sanitized wrapper preserving the original type name, scrubbed message,
+    /// scrubbed stack trace, and recursively sanitized inner exception.
+    /// </summary>
+    public static Exception SanitizeException(Exception exception)
     {
-        if (string.IsNullOrWhiteSpace(email)) return RedactedValue;
+        ArgumentNullException.ThrowIfNull(exception);
 
-        var trimmed = email.Trim();
-        var atIndex = trimmed.IndexOf('@');
-        if (atIndex <= 0 || atIndex == trimmed.Length - 1) return RedactedValue;
+        var originalText = exception.ToString();
+        var scrubbedText = ScrubText(originalText);
+        if (string.Equals(originalText, scrubbedText, StringComparison.Ordinal))
+        {
+            return exception;
+        }
 
-        var local = trimmed[..atIndex];
-        var domain = trimmed[(atIndex + 1)..];
-        var visiblePrefix = local.Length == 1 ? "*" : local[0] + "***";
-        return $"{visiblePrefix}@{domain}";
+        return CreateSanitizedException(exception);
+    }
+
+    private static Exception CreateSanitizedException(Exception exception)
+    {
+        var scrubbedMessage = ScrubText(exception.Message) ?? string.Empty;
+        var scrubbedStack = ScrubText(exception.StackTrace);
+        var sanitizedInner = exception.InnerException is not null
+            ? CreateSanitizedException(exception.InnerException)
+            : null;
+
+        return new SanitizedLogException(
+            exception.GetType().FullName ?? exception.GetType().Name,
+            scrubbedMessage,
+            scrubbedStack,
+            sanitizedInner);
+    }
+
+    private sealed class SanitizedLogException(
+        string originalTypeName,
+        string message,
+        string? stackTrace,
+        Exception? innerException)
+        : Exception($"[{originalTypeName}] {message}", innerException)
+    {
+        public override string? StackTrace => stackTrace;
     }
 
     private static string ExtractDigits(string input)
@@ -160,8 +195,11 @@ public static partial class SensitiveDataMasker
     [GeneratedRegex(@"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b", RegexOptions.CultureInvariant)]
     private static partial Regex JwtRegex();
 
-    [GeneratedRegex(@"(?i)((?:password|passwd|pwd|secret|token|apikey|api_key|authorization|cvv|cvc)\s*[:=]\s*)([^;,\s""']+)", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?i)((?:password|passwd|pwd|secret|client_secret|webhook_secret|access_token|refresh_token|id_token|token|apikey|api_key|x-api-key|authorization|signature|cvv|cvc)\s*[:=]\s*)([^;,&\s""']+)", RegexOptions.CultureInvariant)]
     private static partial Regex KeyValueSecretRegex();
+
+    [GeneratedRegex(@"\b(?:sk|rk)_(?:test|live)_[A-Za-z0-9]{10,}\b|\bwhsec_[A-Za-z0-9]{10,}\b", RegexOptions.CultureInvariant)]
+    private static partial Regex StripeSecretRegex();
 
     [GeneratedRegex(@"(?<!\d)(?:\d[ -]?){13,19}(?!\d)", RegexOptions.CultureInvariant)]
     private static partial Regex CreditCardRegex();

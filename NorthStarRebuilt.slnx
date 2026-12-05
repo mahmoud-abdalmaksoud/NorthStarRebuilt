@@ -32,6 +32,13 @@
     <Project Path="NorthStar.Infrastructure.Orders/NorthStar.Infrastructure.Orders.csproj" />
     <Project Path="NorthStar.Persistence.Orders/NorthStar.Persistence.Orders.csproj" />
   </Folder>
+  <Folder Name="/Payments/">
+    <Project Path="NorthStar.Api.Payments/NorthStar.Api.Payments.csproj" />
+    <Project Path="NorthStar.Application.Payments/NorthStar.Application.Payments.csproj" />
+    <Project Path="NorthStar.Domain.Payments/NorthStar.Domain.Payments.csproj" />
+    <Project Path="NorthStar.Infrastructure.Payments/NorthStar.Infrastructure.Payments.csproj" />
+    <Project Path="NorthStar.Persistence.Payments/NorthStar.Persistence.Payments.csproj" />
+  </Folder>
   <Folder Name="/Tests/">
     <Project Path="NorthStar.Api.Catalog.Tests/NorthStar.Api.Catalog.Tests.csproj" />
     <Project Path="NorthStar.Application.Auth.Tests/NorthStar.Application.Auth.Tests.csproj" />
@@ -39,10 +46,12 @@
     <Project Path="NorthStar.Application.Catalog.Tests/NorthStar.Application.Catalog.Tests.csproj" />
     <Project Path="NorthStar.Application.Inventory.Tests/NorthStar.Application.Inventory.Tests.csproj" />
     <Project Path="NorthStar.Application.Orders.Tests/NorthStar.Application.Orders.Tests.csproj" />
+    <Project Path="NorthStar.Application.Payments.Tests/NorthStar.Application.Payments.Tests.csproj" />
     <Project Path="NorthStar.Application.Wishlist.Tests/NorthStar.Application.Wishlist.Tests.csproj" />
     <Project Path="NorthStar.Domain.Cart.Tests/NorthStar.Domain.Cart.Tests.csproj" />
     <Project Path="NorthStar.Domain.Inventory.Tests/NorthStar.Domain.Inventory.Tests.csproj" />
     <Project Path="NorthStar.Domain.Orders.Tests/NorthStar.Domain.Orders.Tests.csproj" />
+    <Project Path="NorthStar.Domain.Payments.Tests/NorthStar.Domain.Payments.Tests.csproj" />
     <Project Path="NorthStar.Domain.Products.Tests/NorthStar.Domain.Products.Tests.csproj" />
     <Project Path="NorthStar.Domain.Wishlist.Tests/NorthStar.Domain.Wishlist.Tests.csproj" />
     <Project Path="NorthStar.Infrastructure.Auth.Tests/NorthStar.Infrastructure.Auth.Tests.csproj" />
@@ -50,6 +59,7 @@
     <Project Path="NorthStar.Integration.Cart.Tests/NorthStar.Integration.Cart.Tests.csproj" />
     <Project Path="NorthStar.Integration.Inventory.Tests/NorthStar.Integration.Inventory.Tests.csproj" />
     <Project Path="NorthStar.Integration.Orders.Tests/NorthStar.Integration.Orders.Tests.csproj" />
+    <Project Path="NorthStar.Integration.Payments.Tests/NorthStar.Integration.Payments.Tests.csproj" />
     <Project Path="NorthStar.Integration.Wishlist.Tests/NorthStar.Integration.Wishlist.Tests.csproj" />
     <Project Path="NorthStar.Persistence.Catalog.Tests/NorthStar.Persistence.Catalog.Tests.csproj" />
   </Folder>

@@ -4,12 +4,15 @@ using NorthStar.Api.Catalog;
 using NorthStar.Api.Common;
 using NorthStar.Api.Inventory;
 using NorthStar.Api.Orders;
+using NorthStar.Api.Payments;
 using NorthStar.Api.Wishlist;
 using NorthStar.Application.Auth;
 using NorthStar.Application.Cart;
 using NorthStar.Application.Catalog;
 using NorthStar.Application.Inventory;
 using NorthStar.Application.Orders;
+using NorthStar.Application.Orders.EventHandlers;
+using NorthStar.Application.Payments;
 using NorthStar.Application.Wishlist;
 using NorthStar.Infrastructure.Auth;
 using NorthStar.Infrastructure.Cart;
@@ -17,11 +20,14 @@ using NorthStar.Infrastructure.Catalog;
 using NorthStar.Infrastructure.Inventory;
 using NorthStar.Infrastructure.Orders;
 using NorthStar.Infrastructure.Orders.Payments;
+using NorthStar.Infrastructure.Payments;
+using NorthStar.Infrastructure.Payments.Stripe;
 using NorthStar.Infrastructure.Wishlist;
 using NorthStar.Persistence.Cart;
 using NorthStar.Persistence.Catalog;
 using NorthStar.Persistence.Inventory;
 using NorthStar.Persistence.Orders;
+using NorthStar.Persistence.Payments;
 using NorthStar.Persistence.Wishlist;
 using NorthStarRebuilt.Authentication;
 using NorthStarRebuilt.HealthChecks;
@@ -55,11 +61,12 @@ public class Program
             const string InitializeWishlist = "--initialize-wishlist";
             const string InitializeInventory = "--initialize-inventory";
             const string InitializeOrders = "--initialize-orders";
+            const string InitializePayments = "--initialize-payments";
             const string InitializeLogging = "--initialize-logging";
             const string ProvisionRoles = "--provision-auth-roles";
             const string ProvisionAdmin = "--provision-auth-admin";
             var commands = args.Where(arg => arg is InitializeCatalog or InitializeCart or InitializeWishlist
-                or InitializeInventory or InitializeOrders or InitializeLogging or ProvisionRoles or ProvisionAdmin).ToArray();
+                or InitializeInventory or InitializeOrders or InitializePayments or InitializeLogging or ProvisionRoles or ProvisionAdmin).ToArray();
             if (commands.Length > 1)
                 throw new InvalidOperationException("Run one provisioning or initialization command at a time.");
 
@@ -72,21 +79,31 @@ public class Program
             builder.Services.AddAuthApplication();
             builder.Services.AddCartApplication();
             builder.Services.AddWishlistApplication(builder.Configuration.GetValue("Wishlist:MaxItems", WishlistOptions.DefaultMaxItems));
+            var paymentsOptions = builder.Configuration.GetSection(PaymentsOptions.SectionName).Get<PaymentsOptions>() ?? new PaymentsOptions();
             builder.Services.AddInventoryApplication(builder.Configuration.GetSection(InventoryOptions.SectionName).Get<InventoryOptions>());
             builder.Services.AddOrdersApplication(builder.Configuration.GetSection(OrdersOptions.SectionName).Get<OrdersOptions>());
+            builder.Services.AddPaymentsApplication(paymentsOptions);
             builder.Services.AddCatalogInfrastructure(builder.Configuration);
             connectionString = builder.Configuration.GetConnectionString("Catalog")!;
             builder.Services.AddAuthInfrastructure(connectionString, builder.Configuration);
             builder.Services.AddCartInfrastructure(connectionString);
             builder.Services.AddWishlistInfrastructure(connectionString);
             builder.Services.AddInventoryInfrastructure(connectionString);
+            builder.Services.AddPaymentsInfrastructure(
+                connectionString,
+                builder.Configuration.GetSection(StripeOptions.SectionName).Get<StripeOptions>());
+            if (paymentsOptions.IsStripeEnabled)
+            {
+                builder.Services.AddScoped<NorthStar.Application.Orders.Abstractions.IPaymentGateway, PaymentsModuleOrderGatewayAdapter>();
+            }
             builder.Services.AddOrdersInfrastructure(
                 connectionString,
                 builder.Configuration.GetSection(PaymentGatewayOptions.SectionName).Get<PaymentGatewayOptions>(),
                 builder.Environment.IsDevelopment());
             builder.Services.AddApiHealthChecks();
             builder.Services.AddApiAuthentication(builder.Configuration);
-            builder.Services.AddControllers().AddCatalogApi().AddAuthApi().AddCartApi().AddWishlistApi().AddInventoryApi().AddOrdersApi().ConfigureApiBehaviorOptions(options =>
+            builder.Services.AddResponseCaching();
+            builder.Services.AddControllers().AddCatalogApi().AddAuthApi().AddCartApi().AddWishlistApi().AddInventoryApi().AddOrdersApi().AddPaymentsApi().ConfigureApiBehaviorOptions(options =>
                 options.InvalidModelStateResponseFactory = ApiHttpErrors.FromModelState);
             builder.Services.AddProblemDetails(options =>
                 options.CustomizeProblemDetails = context => ApiHttpErrors.Enrich(context.HttpContext, context.ProblemDetails));
@@ -148,6 +165,16 @@ public class Program
                 Console.WriteLine("Orders migrations applied.");
                 return;
             }
+            if (command == InitializePayments)
+            {
+                if (!app.Environment.IsDevelopment())
+                    throw new InvalidOperationException("Payments initialization is only available in Development.");
+                await using var scope = app.Services.CreateAsyncScope();
+                var database = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
+                await database.Database.MigrateAsync();
+                Console.WriteLine("Payments migrations applied.");
+                return;
+            }
             if (command == InitializeLogging)
             {
                 if (!app.Environment.IsDevelopment())
@@ -207,7 +234,15 @@ public class Program
             app.UseMiddleware<UserContextLoggingMiddleware>();
             app.UseAuthorization();
             app.UseRateLimiter();
-            app.MapGet("/", () => Results.Redirect("/swagger/index.html"));
+            app.UseResponseCachingWithObservability();
+            if (app.Environment.IsDevelopment())
+            {
+                app.MapGet("/", () => Results.Redirect("/swagger/index.html"));
+            }
+            else
+            {
+                app.MapGet("/", () => "Hello World!");
+            }
             app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false });
             app.MapHealthChecks("/health/ready", new HealthCheckOptions
             {

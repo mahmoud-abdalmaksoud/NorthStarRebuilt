@@ -16,6 +16,14 @@ internal static class IdentityAccountCreation
     internal static async Task<IdentityResult> CreateWithRoleAsync(AuthDbContext database, UserManager<IdentityUser> users,
         IdentityUser user, string? password, string role, CancellationToken cancellationToken, UserLoginInfo? login = null)
     {
+        var normalizedRole = users.NormalizeName(role);
+        var roleId = await database.Roles.AsNoTracking()
+            .Where(entity => entity.NormalizedName == normalizedRole)
+            .Select(entity => entity.Id)
+            .SingleOrDefaultAsync(cancellationToken);
+        if (roleId is null)
+            return IdentityResult.Failed(new IdentityError { Code = "RoleNotFound" });
+
         await using var transaction = await database.Database.BeginTransactionAsync(cancellationToken);
         var committed = false;
         try
@@ -32,26 +40,34 @@ internal static class IdentityAccountCreation
 
             if (!result.Succeeded) return result;
             cancellationToken.ThrowIfCancellationRequested();
-            result = await users.AddToRoleAsync(user, role);
-            if (!result.Succeeded) return result;
 
+            // Persist role and external login directly instead of calling UserManager.AddToRoleAsync/AddLoginAsync,
+            // which call UpdateUserAsync -> UserValidator -> SELECT on auth.AspNetUsers while holding X locks from INSERT
+            // and deadlock under SQL Server READ COMMITTED during concurrent registrations.
+            database.UserRoles.Add(new IdentityUserRole<string> { UserId = user.Id, RoleId = roleId });
             if (login is not null)
             {
-                cancellationToken.ThrowIfCancellationRequested();
-                try
+                database.UserLogins.Add(new IdentityUserLogin<string>
                 {
-                    result = await users.AddLoginAsync(user, login);
-                }
-                catch (DbUpdateException exception) when (IsUniqueViolation(exception))
-                {
-                    return IdentityResult.Failed(new IdentityErrorDescriber().LoginAlreadyAssociated());
-                }
-                if (!result.Succeeded) return result;
+                    UserId = user.Id,
+                    LoginProvider = login.LoginProvider,
+                    ProviderKey = login.ProviderKey,
+                    ProviderDisplayName = login.ProviderDisplayName
+                });
+            }
+
+            try
+            {
+                await database.SaveChangesAsync(cancellationToken);
+            }
+            catch (DbUpdateException exception) when (login is not null && IsUniqueViolation(exception))
+            {
+                return IdentityResult.Failed(new IdentityErrorDescriber().LoginAlreadyAssociated());
             }
 
             await transaction.CommitAsync(cancellationToken);
             committed = true;
-            return result;
+            return IdentityResult.Success;
         }
         finally
         {

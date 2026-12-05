@@ -11,8 +11,9 @@ public sealed class DatabaseLoggingOptions
     public int BatchPostingLimit { get; set; } = 100;
     public int BatchPeriodSeconds { get; set; } = 2;
     public int QueueLimit { get; set; } = 10_000;
+    public int RetryTimeLimitSeconds { get; set; } = 30;
     public bool EagerlyEmitFirstEvent { get; set; } = true;
-    public bool UseSqlBulkCopy { get; set; } = false;
+    public bool UseSqlBulkCopy { get; set; } = true;
     public string MinimumLevel { get; set; } = "Information";
     public int? ConnectTimeoutSeconds { get; set; }
 }

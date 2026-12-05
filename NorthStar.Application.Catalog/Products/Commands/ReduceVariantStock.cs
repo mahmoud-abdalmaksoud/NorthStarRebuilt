@@ -1,5 +1,7 @@
 using FluentValidation;
 using MediatR;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using NorthStar.Application.Catalog.Common;
 using NorthStar.Domain.Products;
 using NorthStar.Domain.Products.ValueObjects;
@@ -17,10 +19,15 @@ public sealed class ReduceVariantStockValidator : ProductCommandValidator<Reduce
     }
 }
 
-public sealed class ReduceVariantStockHandler(ProductCommandExecutor executor) : IRequestHandler<ReduceVariantStock, Result<ProductMutationResult>>
+public sealed class ReduceVariantStockHandler(
+    ProductCommandExecutor executor,
+    ILogger<ReduceVariantStockHandler>? logger = null) : IRequestHandler<ReduceVariantStock, Result<ProductMutationResult>>
 {
-    public Task<Result<ProductMutationResult>> Handle(ReduceVariantStock request, CancellationToken cancellationToken) =>
-        executor.ApplyAsync(request.ProductId, request.ExpectedVersion, product =>
+    private readonly ILogger<ReduceVariantStockHandler> _logger = logger ?? NullLogger<ReduceVariantStockHandler>.Instance;
+
+    public async Task<Result<ProductMutationResult>> Handle(ReduceVariantStock request, CancellationToken cancellationToken)
+    {
+        var result = await executor.ApplyAsync(request.ProductId, request.ExpectedVersion, product =>
         {
             var variant = product.Variants.SingleOrDefault(item => item.Id.Value == request.VariantId);
             if (variant is null) return CommandResult.Missing("Variant");
@@ -29,4 +36,18 @@ public sealed class ReduceVariantStockHandler(ProductCommandExecutor executor) :
             product.ReduceVariantStock(variant.Id, request.Quantity);
             return CommandResult.Ok(request.VariantId);
         }, cancellationToken);
+
+        if (result.IsSuccess)
+        {
+            _logger.LogInformation("Product variant stock reduced. ProductId={ProductId}, ProductVariantId={ProductVariantId}, Quantity={Quantity}",
+                request.ProductId, request.VariantId, request.Quantity);
+        }
+        else
+        {
+            _logger.LogWarning("Product variant stock reduction failed. ProductId={ProductId}, ProductVariantId={ProductVariantId}, Quantity={Quantity}, ErrorCodes={ErrorCodes}",
+                request.ProductId, request.VariantId, request.Quantity, string.Join(",", result.Errors.Select(e => e.Code)));
+        }
+
+        return result;
+    }
 }

@@ -275,11 +275,17 @@ internal sealed class ProcessPaymentWebhookCommandHandler(
         {
             try
             {
-                await inventoryReservations.ReleaseReservationAsync(
+                var releaseResult = await inventoryReservations.ReleaseReservationAsync(
                     reservationToRelease.Value,
                     $"Payment failed: {reason}",
                     SystemActor,
                     CancellationToken.None);
+
+                if (!releaseResult.IsSuccess)
+                {
+                    logger.LogWarning("Payment failure released reservation {ReservationId} for order {OrderId} with errors: {ErrorCodes}",
+                        reservationToRelease.Value, webhookEvent.OrderId, string.Join(",", releaseResult.Errors.Select(e => e.Code)));
+                }
             }
             catch (Exception exception)
             {
@@ -415,6 +421,12 @@ internal sealed class ProcessPaymentWebhookCommandHandler(
                 logger.LogCritical(
                     "Automatic late-payment refund FAILED for order {OrderId} (PaymentIntent {PaymentIntentId}): {Errors}",
                     order.Id, paymentIntentId, string.Join("; ", result.Errors.Select(e => e.Code)));
+            }
+            else
+            {
+                logger.LogWarning(
+                    "Automatic late-payment refund issued for order {OrderId} (PaymentIntent {PaymentIntentId}, Amount={Amount}, Currency={Currency}).",
+                    order.Id, paymentIntentId, order.TotalAmount, order.Currency);
             }
         }
         catch (Exception exception)

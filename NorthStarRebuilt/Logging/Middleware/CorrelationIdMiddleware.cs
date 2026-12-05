@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text.RegularExpressions;
 using NorthStar.Application.Common;
 using NorthStarRebuilt.Logging.Enrichers;
+using Serilog;
 using Serilog.Context;
 
 namespace NorthStarRebuilt.Logging.Middleware;
@@ -63,6 +64,8 @@ public sealed class UserContextLoggingMiddleware(
     RequestDelegate next,
     ILogger<UserContextLoggingMiddleware> logger)
 {
+    public const string UserIdItemKey = "NorthStar.UserId";
+
     public async Task InvokeAsync(HttpContext httpContext, CorrelationContext correlationContext)
     {
         try
@@ -70,7 +73,9 @@ public sealed class UserContextLoggingMiddleware(
             var userId = RequestContextEnricher.ExtractUserId(httpContext.User);
             if (!string.IsNullOrWhiteSpace(userId))
             {
+                httpContext.Items[UserIdItemKey] = userId;
                 correlationContext.SetUserId(userId);
+                httpContext.RequestServices.GetService<IDiagnosticContext>()?.Set("UserId", userId);
                 Activity.Current?.SetTag("enduser.id", userId);
                 using (LogContext.PushProperty("UserId", userId))
                 {

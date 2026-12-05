@@ -1,5 +1,7 @@
 using FluentValidation;
 using MediatR;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using NorthStar.Application.Catalog.Common;
 using NorthStar.Domain.Products.ValueObjects;
 
@@ -20,11 +22,17 @@ public sealed class UpdateVariantValidator : ProductCommandValidator<UpdateVaria
     }
 }
 
-public sealed class UpdateVariantHandler(ProductCommandExecutor executor, SkuAvailability skus)
+public sealed class UpdateVariantHandler(
+    ProductCommandExecutor executor,
+    SkuAvailability skus,
+    ILogger<UpdateVariantHandler>? logger = null)
     : IRequestHandler<UpdateVariant, Result<ProductMutationResult>>
 {
-    public Task<Result<ProductMutationResult>> Handle(UpdateVariant request, CancellationToken cancellationToken) =>
-        executor.ApplyAsync(request.ProductId, request.ExpectedVersion, async (product, token) =>
+    private readonly ILogger<UpdateVariantHandler> _logger = logger ?? NullLogger<UpdateVariantHandler>.Instance;
+
+    public async Task<Result<ProductMutationResult>> Handle(UpdateVariant request, CancellationToken cancellationToken)
+    {
+        var result = await executor.ApplyAsync(request.ProductId, request.ExpectedVersion, async (product, token) =>
         {
             var variant = product.Variants.SingleOrDefault(item => item.Id.Value == request.VariantId);
             if (variant is null) return CommandResult.Missing("Variant");
@@ -36,4 +44,18 @@ public sealed class UpdateVariantHandler(ProductCommandExecutor executor, SkuAva
                 request.PriceOverride is { } price ? ProductPrice.From(price) : null);
             return CommandResult.Ok(variant.Id.Value);
         }, cancellationToken);
+
+        if (result.IsSuccess)
+        {
+            _logger.LogInformation("Product variant updated. ProductId={ProductId}, ProductVariantId={ProductVariantId}, VariantSku={VariantSku}",
+                request.ProductId, request.VariantId, request.VariantSKU);
+        }
+        else
+        {
+            _logger.LogWarning("Update product variant failed. ProductId={ProductId}, ProductVariantId={ProductVariantId}, ErrorCodes={ErrorCodes}",
+                request.ProductId, request.VariantId, string.Join(",", result.Errors.Select(e => e.Code)));
+        }
+
+        return result;
+    }
 }

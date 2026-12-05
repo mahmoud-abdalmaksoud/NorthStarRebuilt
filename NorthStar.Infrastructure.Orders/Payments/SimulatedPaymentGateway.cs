@@ -1,6 +1,8 @@
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using NorthStar.Application.Common;
 using NorthStar.Application.Orders;
 using NorthStar.Application.Orders.Abstractions;
@@ -12,8 +14,11 @@ namespace NorthStar.Infrastructure.Orders.Payments;
 /// and strict HMAC-SHA256 webhook signature + timestamp verification.
 /// Ready to be replaced by Stripe/Adyen or a dedicated Payments module without modifying Orders domain/application code.
 /// </summary>
-public sealed class SimulatedPaymentGateway(PaymentGatewayOptions options) : IPaymentGateway
+public sealed class SimulatedPaymentGateway(
+    PaymentGatewayOptions options,
+    ILogger<SimulatedPaymentGateway>? logger = null) : IPaymentGateway
 {
+    private readonly ILogger<SimulatedPaymentGateway> _logger = logger ?? NullLogger<SimulatedPaymentGateway>.Instance;
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNameCaseInsensitive = true
@@ -58,15 +63,23 @@ public sealed class SimulatedPaymentGateway(PaymentGatewayOptions options) : IPa
             string.IsNullOrWhiteSpace(timestampHeader) ||
             string.IsNullOrWhiteSpace(options.WebhookSecret))
         {
+            _logger.LogWarning("Payment webhook rejected: missing required headers, payload, or configured secret. PaymentProvider={PaymentProvider}", ProviderName);
             return Result<VerifiedPaymentWebhookEvent>.Failure(OrdersErrors.InvalidWebhookSignature);
         }
 
         if (!long.TryParse(timestampHeader.Trim(), out var unixSeconds))
+        {
+            _logger.LogWarning("Payment webhook rejected: invalid timestamp header format. PaymentProvider={PaymentProvider}", ProviderName);
             return Result<VerifiedPaymentWebhookEvent>.Failure(OrdersErrors.InvalidWebhookSignature);
+        }
 
         var eventTimestamp = DateTimeOffset.FromUnixTimeSeconds(unixSeconds).UtcDateTime;
         if (Math.Abs((utcNow - eventTimestamp).TotalSeconds) > options.WebhookToleranceSeconds)
+        {
+            _logger.LogWarning("Payment webhook rejected: timestamp outside tolerance window ({ToleranceSeconds}s). PaymentProvider={PaymentProvider}",
+                options.WebhookToleranceSeconds, ProviderName);
             return Result<VerifiedPaymentWebhookEvent>.Failure(OrdersErrors.InvalidWebhookSignature);
+        }
 
         var expectedSignature = ComputeSignature(rawPayload, timestampHeader.Trim(), options.WebhookSecret);
         var providedBytes = Encoding.ASCII.GetBytes(signatureHeader.Trim().ToLowerInvariant());
@@ -75,6 +88,7 @@ public sealed class SimulatedPaymentGateway(PaymentGatewayOptions options) : IPa
         if (providedBytes.Length != expectedBytes.Length ||
             !CryptographicOperations.FixedTimeEquals(providedBytes, expectedBytes))
         {
+            _logger.LogWarning("Payment webhook rejected: HMAC signature verification failed. PaymentProvider={PaymentProvider}", ProviderName);
             return Result<VerifiedPaymentWebhookEvent>.Failure(OrdersErrors.InvalidWebhookSignature);
         }
 

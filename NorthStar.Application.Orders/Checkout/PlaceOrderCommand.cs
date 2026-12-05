@@ -9,6 +9,7 @@ using NorthStar.Application.Inventory.Contracts;
 using NorthStar.Application.Orders.Abstractions;
 using NorthStar.Application.Orders.Commands;
 using NorthStar.Application.Orders.Queries;
+using NorthStar.Application.Payments.Abstractions;
 using NorthStar.Domain.Orders;
 using NorthStar.Domain.Orders.ValueObjects;
 
@@ -43,7 +44,7 @@ internal sealed class PlaceOrderCommandHandler(
     IInventoryReservationService inventoryReservations,
     IOrderRepository orderRepository,
     OrdersCommandExecutor executor,
-    IPaymentGateway paymentGateway,
+    Abstractions.IPaymentGateway paymentGateway,
     ICartCheckoutService cartService,
     OrdersOptions options,
     TimeProvider timeProvider,
@@ -65,9 +66,11 @@ internal sealed class PlaceOrderCommandHandler(
         switch (claim.Outcome)
         {
             case IdempotencyClaimOutcome.HashMismatch:
+                logger.LogWarning("Checkout rejected due to idempotency key payload mismatch. CustomerId={CustomerId}", request.CustomerId);
                 return Result<PlaceOrderResultDto>.Failure(OrdersErrors.IdempotencyKeyMismatch);
 
             case IdempotencyClaimOutcome.InProgress:
+                logger.LogWarning("Checkout rejected because a request with the same idempotency key is already in progress. CustomerId={CustomerId}", request.CustomerId);
                 return Result<PlaceOrderResultDto>.Failure(OrdersErrors.CheckoutInProgress);
 
             case IdempotencyClaimOutcome.Completed:
@@ -75,8 +78,13 @@ internal sealed class PlaceOrderCommandHandler(
                 {
                     var cached = JsonSerializer.Deserialize<PlaceOrderResultDto>(claim.ExistingRecord.ResponsePayload);
                     if (cached is not null)
+                    {
+                        logger.LogInformation("Checkout replayed completed idempotent response. CustomerId={CustomerId}, OrderId={OrderId}",
+                            request.CustomerId, cached.Order.Id);
                         return Result<PlaceOrderResultDto>.Success(cached);
+                    }
                 }
+                logger.LogWarning("Checkout idempotency record marked completed without cached payload. CustomerId={CustomerId}", request.CustomerId);
                 return Result<PlaceOrderResultDto>.Failure(OrdersErrors.ConcurrentModification);
         }
 
@@ -128,6 +136,8 @@ internal sealed class PlaceOrderCommandHandler(
 
             if (!reserveResult.IsSuccess)
             {
+                logger.LogWarning("Checkout inventory reservation failed. CustomerId={CustomerId}, OrderId={OrderId}, ItemCount={ItemCount}, ErrorCodes={ErrorCodes}",
+                    request.CustomerId, orderId.Value, reserveItems.Length, string.Join(",", reserveResult.Errors.Select(e => e.Code)));
                 await MarkIdempotencyFailedSafeAsync(request.CustomerId, request.IdempotencyKey);
                 return Result<PlaceOrderResultDto>.Failure(MapInventoryReservationErrors(reserveResult.Errors));
             }
@@ -159,6 +169,8 @@ internal sealed class PlaceOrderCommandHandler(
 
             if (!createOrderResult.IsSuccess)
             {
+                logger.LogWarning("Order persistence failed during checkout; compensating reservation. CustomerId={CustomerId}, OrderId={OrderId}, ReservationId={ReservationId}, ErrorCodes={ErrorCodes}",
+                    request.CustomerId, orderId.Value, reservation.Id, string.Join(",", createOrderResult.Errors.Select(e => e.Code)));
                 await ReleaseReservationBestEffortAsync(reservation.Id, "Order persistence failed.");
                 await MarkIdempotencyFailedSafeAsync(request.CustomerId, request.IdempotencyKey);
                 return Result<PlaceOrderResultDto>.Failure(createOrderResult.Errors);
@@ -167,6 +179,26 @@ internal sealed class PlaceOrderCommandHandler(
             persistedOrderId = orderId;
 
             // Step 4: Initiate payment OUTSIDE any database transaction using a deterministic provider idempotency key.
+            var paymentOrderSnapshot = new OrderPaymentSnapshot(
+                orderId.Value,
+                orderNumber.Value,
+                request.CustomerId,
+                IsPayable: true,
+                checkout.Subtotal.Amount,
+                checkout.DiscountAmount.Amount,
+                checkout.ShippingSelection.Cost.Amount,
+                checkout.TaxAmount.Amount,
+                checkout.TotalAmount.Amount,
+                checkout.TotalAmount.Currency.Code,
+                checkout.NormalizedCouponCode,
+                checkout.ShippingSelection.DisplayName,
+                reservation.ExpiresAt,
+                checkout.OrderItemDrafts.Select(d => new OrderPaymentLineItem(
+                    d.Product.ProductName,
+                    BuildItemDescription(d.Product),
+                    d.UnitPrice.Amount,
+                    d.Quantity)).ToArray());
+
             Result<PaymentIntentResult> paymentResult;
             try
             {
@@ -176,7 +208,8 @@ internal sealed class PlaceOrderCommandHandler(
                         orderNumber.Value,
                         request.CustomerId,
                         checkout.TotalAmount,
-                        $"order-{orderId.Value:N}"),
+                        $"order-{orderId.Value:N}",
+                        paymentOrderSnapshot),
                     cancellationToken);
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
@@ -206,7 +239,10 @@ internal sealed class PlaceOrderCommandHandler(
                 paymentIntent.Provider,
                 paymentIntent.PaymentIntentId,
                 paymentIntent.ClientSecret,
-                paymentIntent.Status);
+                paymentIntent.Status,
+                paymentIntent.CheckoutUrl,
+                paymentIntent.SessionId,
+                paymentIntent.ExpiresAtUtc);
 
             var finalizeResult = await executor.ExecuteAsync(async ct =>
             {
@@ -233,6 +269,8 @@ internal sealed class PlaceOrderCommandHandler(
 
             if (!finalizeResult.IsSuccess)
             {
+                logger.LogWarning("Order finalization failed after payment intent creation; executing full compensation. CustomerId={CustomerId}, OrderId={OrderId}, PaymentIntentId={PaymentIntentId}, ErrorCodes={ErrorCodes}",
+                    request.CustomerId, orderId.Value, paymentIntent.PaymentIntentId, string.Join(",", finalizeResult.Errors.Select(e => e.Code)));
                 // Compensate completely: cancel the live payment intent, mark order PaymentFailed,
                 // release inventory reservation, and release the idempotency lock.
                 await CancelPaymentIntentBestEffortAsync(paymentIntent.PaymentIntentId, orderId.Value);
@@ -245,8 +283,9 @@ internal sealed class PlaceOrderCommandHandler(
             orderFinalized = true;
 
             logger.LogInformation(
-                "Order placed and payment initiated. OrderId={OrderId}, OrderNumber={OrderNumber}, CustomerId={CustomerId}, TotalAmount={TotalAmount}, Currency={Currency}, PaymentProvider={PaymentProvider}, PaymentIntentId={PaymentIntentId}",
-                orderId.Value, orderNumber.Value, request.CustomerId, checkout.TotalAmount.Amount, checkout.TotalAmount.Currency.Code,
+                "Order placed and payment initiated. OrderId={OrderId}, OrderNumber={OrderNumber}, CustomerId={CustomerId}, ItemCount={ItemCount}, TotalAmount={TotalAmount}, Currency={Currency}, OrderStatus={OrderStatus}, PaymentProvider={PaymentProvider}, PaymentIntentId={PaymentIntentId}",
+                orderId.Value, orderNumber.Value, request.CustomerId, checkout.OrderItemDrafts.Count,
+                checkout.TotalAmount.Amount, checkout.TotalAmount.Currency.Code, finalizeResult.Value.Order.Status,
                 paymentIntent.Provider, paymentIntent.PaymentIntentId);
 
             // Step 6: Clear cart only after order persistence, payment intent attachment, and idempotency commit succeed (best-effort).
@@ -274,6 +313,15 @@ internal sealed class PlaceOrderCommandHandler(
             }
             throw;
         }
+    }
+
+    private static string? BuildItemDescription(ProductSnapshot product)
+    {
+        var parts = new List<string>(3);
+        if (!string.IsNullOrWhiteSpace(product.Size)) parts.Add($"Size {product.Size}");
+        if (!string.IsNullOrWhiteSpace(product.Color)) parts.Add(product.Color);
+        if (!string.IsNullOrWhiteSpace(product.EffectiveSku)) parts.Add($"SKU {product.EffectiveSku}");
+        return parts.Count > 0 ? string.Join(" / ", parts) : null;
     }
 
     private static Address ToDomainAddress(CheckoutAddressInput input) => Address.Create(

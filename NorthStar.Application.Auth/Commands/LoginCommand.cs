@@ -31,7 +31,9 @@ public sealed class LoginHandler(
         var account = await accounts.AuthenticateAsync(request.Email.Trim(), request.Password, cancellationToken);
         if (account is null)
         {
-            _logger.LogWarning("Authentication failed due to invalid credentials or locked account.");
+            _logger.LogWarning(
+                "Authentication failed due to invalid credentials or locked account. MaskedEmail={MaskedEmail}",
+                LogDataMasker.MaskEmail(request.Email));
             return Result<AuthSession>.Failure(AuthErrors.InvalidCredentials);
         }
 

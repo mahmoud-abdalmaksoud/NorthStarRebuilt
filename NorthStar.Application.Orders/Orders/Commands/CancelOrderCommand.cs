@@ -61,7 +61,11 @@ internal sealed class CancelOrderCommandHandler(
         }, cancellationToken);
 
         if (!result.IsSuccess)
+        {
+            logger.LogWarning("Order cancellation failed. OrderId={OrderId}, ActorUserId={ActorUserId}, IsAdmin={IsAdmin}, ErrorCodes={ErrorCodes}",
+                request.OrderId, request.ActorUserId, request.IsAdmin, string.Join(",", result.Errors.Select(e => e.Code)));
             return result;
+        }
 
         logger.LogInformation("Order cancelled. OrderId={OrderId}, ActorUserId={ActorUserId}, IsAdmin={IsAdmin}",
             request.OrderId, request.ActorUserId, request.IsAdmin);

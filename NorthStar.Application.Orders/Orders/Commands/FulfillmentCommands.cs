@@ -49,7 +49,14 @@ internal sealed class StartOrderProcessingCommandHandler(
         }, cancellationToken);
 
         if (result.IsSuccess)
+        {
             _logger.LogInformation("Order moved to Processing. OrderId={OrderId}, ActorUserId={ActorUserId}", request.OrderId, request.ActorUserId);
+        }
+        else
+        {
+            _logger.LogWarning("Start order processing failed. OrderId={OrderId}, ActorUserId={ActorUserId}, ErrorCodes={ErrorCodes}",
+                request.OrderId, request.ActorUserId, string.Join(",", result.Errors.Select(e => e.Code)));
+        }
 
         return result;
     }
@@ -99,8 +106,15 @@ internal sealed class ShipOrderCommandHandler(
         }, cancellationToken);
 
         if (result.IsSuccess)
+        {
             _logger.LogInformation("Order shipped. OrderId={OrderId}, Carrier={Carrier}, ActorUserId={ActorUserId}",
                 request.OrderId, request.Carrier, request.ActorUserId);
+        }
+        else
+        {
+            _logger.LogWarning("Ship order failed. OrderId={OrderId}, ActorUserId={ActorUserId}, ErrorCodes={ErrorCodes}",
+                request.OrderId, request.ActorUserId, string.Join(",", result.Errors.Select(e => e.Code)));
+        }
 
         return result;
     }
@@ -144,7 +158,14 @@ internal sealed class DeliverOrderCommandHandler(
         }, cancellationToken);
 
         if (result.IsSuccess)
+        {
             _logger.LogInformation("Order delivered. OrderId={OrderId}, ActorUserId={ActorUserId}", request.OrderId, request.ActorUserId);
+        }
+        else
+        {
+            _logger.LogWarning("Deliver order failed. OrderId={OrderId}, ActorUserId={ActorUserId}, ErrorCodes={ErrorCodes}",
+                request.OrderId, request.ActorUserId, string.Join(",", result.Errors.Select(e => e.Code)));
+        }
 
         return result;
     }
@@ -237,6 +258,11 @@ internal sealed class RefundOrderCommandHandler(
         {
             logger.LogInformation("Order refunded. OrderId={OrderId}, Amount={Amount}, Currency={Currency}, ActorUserId={ActorUserId}",
                 request.OrderId, snapshot.TotalAmount, snapshot.Currency, request.ActorUserId);
+        }
+        else
+        {
+            logger.LogWarning("Order refund state transition failed. OrderId={OrderId}, ActorUserId={ActorUserId}, ErrorCodes={ErrorCodes}",
+                request.OrderId, request.ActorUserId, string.Join(",", orderResult.Errors.Select(e => e.Code)));
         }
 
         return orderResult;

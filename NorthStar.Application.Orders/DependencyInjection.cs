@@ -6,6 +6,8 @@ using Microsoft.Extensions.Logging.Abstractions;
 using NorthStar.Application.Orders.Abstractions;
 using NorthStar.Application.Orders.Checkout;
 using NorthStar.Application.Orders.Commands;
+using NorthStar.Application.Orders.EventHandlers;
+using NorthStar.Application.Payments.Abstractions;
 
 namespace NorthStar.Application.Orders;
 
@@ -29,6 +31,7 @@ public static class DependencyInjection
         services.AddValidatorsFromAssemblyContaining<PlaceOrderCommandValidator>();
         services.AddScoped<OrdersCommandExecutor>();
         services.AddScoped<CheckoutPricingService>();
+        services.AddScoped<IOrderPaymentInfoProvider, OrderPaymentInfoProvider>();
         services.TryAddSingleton<IShippingCalculator, ConfiguredShippingCalculator>();
         services.TryAddSingleton<ITaxCalculator, ConfiguredTaxCalculator>();
         services.TryAddSingleton<ICouponEvaluator, ConfiguredCouponEvaluator>();

@@ -11,7 +11,8 @@ public sealed record PagedResult<T>(IReadOnlyList<T> Items, int Page, int PageSi
 
 public sealed record ProductSummaryDto(Guid Id, string Name, string SKU, decimal BasePrice, decimal? DiscountPrice,
     bool IsActive, bool IsFeatured, decimal AverageRating, string Version, Guid? BrandId, string? BrandName,
-    Guid? CategoryId, string? CategoryName, DateTime CreatedAt, DateTime? DeletedAt);
+    Guid? CategoryId, string? CategoryName, DateTime CreatedAt, DateTime? DeletedAt,
+    string? MainImageUrl = null, bool IsInStock = false);
 
 public sealed record ProductImageDto(Guid Id, string ImageUrl, int SortOrder, bool IsMain);
 

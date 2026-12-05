@@ -1,5 +1,7 @@
 using FluentValidation;
 using MediatR;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using NorthStar.Application.Catalog.Common;
 using NorthStar.Domain.Products.ValueObjects;
 
@@ -24,11 +26,18 @@ public sealed class UpdateProductValidator : ProductCommandValidator<UpdateProdu
     }
 }
 
-public sealed class UpdateProductHandler(ProductCommandExecutor executor, SkuAvailability skus, CatalogAssignments assignments)
+public sealed class UpdateProductHandler(
+    ProductCommandExecutor executor,
+    SkuAvailability skus,
+    CatalogAssignments assignments,
+    ILogger<UpdateProductHandler>? logger = null)
     : IRequestHandler<UpdateProduct, Result<ProductMutationResult>>
 {
-    public Task<Result<ProductMutationResult>> Handle(UpdateProduct request, CancellationToken cancellationToken) =>
-        executor.ApplyAsync(request.ProductId, request.ExpectedVersion, async (product, token) =>
+    private readonly ILogger<UpdateProductHandler> _logger = logger ?? NullLogger<UpdateProductHandler>.Instance;
+
+    public async Task<Result<ProductMutationResult>> Handle(UpdateProduct request, CancellationToken cancellationToken)
+    {
+        var result = await executor.ApplyAsync(request.ProductId, request.ExpectedVersion, async (product, token) =>
         {
             var sku = ProductSku.From(request.SKU);
             var error = await skus.ProductAsync(product, sku, token);
@@ -48,4 +57,19 @@ public sealed class UpdateProductHandler(ProductCommandExecutor executor, SkuAva
             product.AssignCategory(selection.Value.Category);
             return CommandResult.Ok();
         }, cancellationToken);
+
+        if (result.IsSuccess)
+        {
+            _logger.LogInformation(
+                "Product updated. ProductId={ProductId}, Sku={Sku}, BasePrice={BasePrice}, DiscountPrice={DiscountPrice}, IsFeatured={IsFeatured}",
+                request.ProductId, request.SKU, request.BasePrice, request.DiscountPrice, request.IsFeatured);
+        }
+        else
+        {
+            _logger.LogWarning("Product update failed. ProductId={ProductId}, Sku={Sku}, ErrorCodes={ErrorCodes}",
+                request.ProductId, request.SKU, string.Join(",", result.Errors.Select(e => e.Code)));
+        }
+
+        return result;
+    }
 }

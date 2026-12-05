@@ -1,14 +1,21 @@
 using System.Security.Cryptography;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NorthStar.Application.Auth.Abstractions;
 
 namespace NorthStar.Infrastructure.Auth.Tokens;
 
-internal sealed class RefreshTokenService(AuthDbContext database, TimeProvider timeProvider, IOptions<RefreshTokenOptions> options)
+internal sealed class RefreshTokenService(
+    AuthDbContext database,
+    TimeProvider timeProvider,
+    IOptions<RefreshTokenOptions> options,
+    ILogger<RefreshTokenService>? logger = null)
     : IRefreshTokenService
 {
     private readonly TimeSpan _lifetime = TimeSpan.FromDays(options.Value.LifetimeDays);
+    private readonly ILogger<RefreshTokenService> _logger = logger ?? NullLogger<RefreshTokenService>.Instance;
 
     public async Task<IssuedRefreshToken?> IssueAsync(string userId, string? securityStamp, CancellationToken cancellationToken)
     {
@@ -53,11 +60,17 @@ internal sealed class RefreshTokenService(AuthDbContext database, TimeProvider t
             .SingleOrDefaultAsync(entity => entity.Hash.SequenceEqual(hash), cancellationToken);
         if (token is null) return null;
 
-        var securityStamp = token.RotatedAt is null ? await ReadCurrentSecurityStampAsync(family, cancellationToken) : null;
+        var wasAlreadyRotated = token.RotatedAt is not null;
+        var securityStamp = !wasAlreadyRotated ? await ReadCurrentSecurityStampAsync(family, cancellationToken) : null;
         if (securityStamp is null)
         {
             await RevokeFamilyAsync(family.Id, now, cancellationToken);
             await transaction.CommitAsync(cancellationToken);
+            _logger.LogWarning(
+                "Refresh token family revoked during rotation. FamilyId={FamilyId}, SubjectId={SubjectId}, Reason={Reason}",
+                family.Id,
+                family.UserId,
+                wasAlreadyRotated ? "TokenReuseDetected" : "SecurityStampMismatch");
             return null;
         }
 

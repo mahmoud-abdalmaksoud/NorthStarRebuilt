@@ -52,7 +52,13 @@ public sealed class ReceiveStockCommandHandler(
     {
         var catalogCheck = await catalogVerifier.VerifyExistsAsync(request.ProductId, request.ProductVariantId, cancellationToken);
         if (!catalogCheck.IsSuccess)
+        {
+            _logger.LogWarning(
+                "Inventory stock receipt failed catalog verification. ProductId={ProductId}, ProductVariantId={ProductVariantId}, WarehouseId={WarehouseId}, ErrorCodes={ErrorCodes}",
+                request.ProductId, request.ProductVariantId, request.WarehouseId,
+                string.Join(",", catalogCheck.Errors.Select(e => e.Code)));
             return Result<StockMutationResultDto>.Failure(catalogCheck.Errors);
+        }
 
         var result = await executor.ExecuteAsync(async ct =>
         {
@@ -151,15 +157,24 @@ public sealed class IncreaseStockCommandHandler(
     IInventoryItemRepository items,
     IStockMovementRepository movements,
     CatalogProductVerifier catalogVerifier,
-    TimeProvider timeProvider) : IRequestHandler<IncreaseStockCommand, Result<StockMutationResultDto>>
+    TimeProvider timeProvider,
+    ILogger<IncreaseStockCommandHandler>? logger = null) : IRequestHandler<IncreaseStockCommand, Result<StockMutationResultDto>>
 {
+    private readonly ILogger<IncreaseStockCommandHandler> _logger = logger ?? NullLogger<IncreaseStockCommandHandler>.Instance;
+
     public async Task<Result<StockMutationResultDto>> Handle(IncreaseStockCommand request, CancellationToken cancellationToken)
     {
         var catalogCheck = await catalogVerifier.VerifyExistsAsync(request.ProductId, request.ProductVariantId, cancellationToken);
         if (!catalogCheck.IsSuccess)
+        {
+            _logger.LogWarning(
+                "Inventory stock increase failed catalog verification. ProductId={ProductId}, ProductVariantId={ProductVariantId}, WarehouseId={WarehouseId}, ErrorCodes={ErrorCodes}",
+                request.ProductId, request.ProductVariantId, request.WarehouseId,
+                string.Join(",", catalogCheck.Errors.Select(e => e.Code)));
             return Result<StockMutationResultDto>.Failure(catalogCheck.Errors);
+        }
 
-        return await executor.ExecuteAsync(async ct =>
+        var result = await executor.ExecuteAsync(async ct =>
         {
             var warehouseId = WarehouseId.From(request.WarehouseId);
             var warehouse = await warehouses.GetByIdAsync(warehouseId, ct);
@@ -185,6 +200,22 @@ public sealed class IncreaseStockCommandHandler(
 
             return Result<StockMutationResultDto>.Success(ReceiveStockCommandHandler.MapResult(item, movement));
         }, cancellationToken);
+
+        if (result.IsSuccess)
+        {
+            _logger.LogInformation(
+                "Inventory stock increased. ProductId={ProductId}, ProductVariantId={ProductVariantId}, WarehouseId={WarehouseId}, MovementType={MovementType}, Quantity={Quantity}, OnHand={OnHand}, Available={Available}",
+                request.ProductId, request.ProductVariantId, request.WarehouseId, request.MovementType, request.Quantity,
+                result.Value.OnHandQuantity, result.Value.AvailableQuantity);
+        }
+        else
+        {
+            _logger.LogWarning(
+                "Inventory stock increase failed. ProductId={ProductId}, WarehouseId={WarehouseId}, Quantity={Quantity}, ErrorCodes={ErrorCodes}",
+                request.ProductId, request.WarehouseId, request.Quantity, string.Join(",", result.Errors.Select(e => e.Code)));
+        }
+
+        return result;
     }
 }
 
@@ -224,10 +255,14 @@ public sealed class DecreaseStockCommandHandler(
     IInventoryItemRepository items,
     IStockMovementRepository movements,
     InventoryOptions options,
-    TimeProvider timeProvider) : IRequestHandler<DecreaseStockCommand, Result<StockMutationResultDto>>
+    TimeProvider timeProvider,
+    ILogger<DecreaseStockCommandHandler>? logger = null) : IRequestHandler<DecreaseStockCommand, Result<StockMutationResultDto>>
 {
-    public Task<Result<StockMutationResultDto>> Handle(DecreaseStockCommand request, CancellationToken cancellationToken) =>
-        executor.ExecuteAsync(async ct =>
+    private readonly ILogger<DecreaseStockCommandHandler> _logger = logger ?? NullLogger<DecreaseStockCommandHandler>.Instance;
+
+    public async Task<Result<StockMutationResultDto>> Handle(DecreaseStockCommand request, CancellationToken cancellationToken)
+    {
+        var result = await executor.ExecuteAsync(async ct =>
         {
             var item = await items.GetByKeyForUpdateAsync(request.ProductId, request.ProductVariantId,
                 WarehouseId.From(request.WarehouseId), ct);
@@ -244,6 +279,23 @@ public sealed class DecreaseStockCommandHandler(
 
             return Result<StockMutationResultDto>.Success(ReceiveStockCommandHandler.MapResult(item, movement));
         }, cancellationToken);
+
+        if (result.IsSuccess)
+        {
+            _logger.LogInformation(
+                "Inventory stock decreased. ProductId={ProductId}, ProductVariantId={ProductVariantId}, WarehouseId={WarehouseId}, MovementType={MovementType}, Quantity={Quantity}, OnHand={OnHand}, Available={Available}",
+                request.ProductId, request.ProductVariantId, request.WarehouseId, request.MovementType, request.Quantity,
+                result.Value.OnHandQuantity, result.Value.AvailableQuantity);
+        }
+        else
+        {
+            _logger.LogWarning(
+                "Inventory stock decrease failed. ProductId={ProductId}, WarehouseId={WarehouseId}, Quantity={Quantity}, ErrorCodes={ErrorCodes}",
+                request.ProductId, request.WarehouseId, request.Quantity, string.Join(",", result.Errors.Select(e => e.Code)));
+        }
+
+        return result;
+    }
 }
 
 // --- Adjust Stock ---
@@ -276,10 +328,14 @@ public sealed class AdjustStockCommandHandler(
     IInventoryItemRepository items,
     IStockMovementRepository movements,
     InventoryOptions options,
-    TimeProvider timeProvider) : IRequestHandler<AdjustStockCommand, Result<StockMutationResultDto>>
+    TimeProvider timeProvider,
+    ILogger<AdjustStockCommandHandler>? logger = null) : IRequestHandler<AdjustStockCommand, Result<StockMutationResultDto>>
 {
-    public Task<Result<StockMutationResultDto>> Handle(AdjustStockCommand request, CancellationToken cancellationToken) =>
-        executor.ExecuteAsync(async ct =>
+    private readonly ILogger<AdjustStockCommandHandler> _logger = logger ?? NullLogger<AdjustStockCommandHandler>.Instance;
+
+    public async Task<Result<StockMutationResultDto>> Handle(AdjustStockCommand request, CancellationToken cancellationToken)
+    {
+        var result = await executor.ExecuteAsync(async ct =>
         {
             var item = await items.GetByKeyForUpdateAsync(request.ProductId, request.ProductVariantId,
                 WarehouseId.From(request.WarehouseId), ct);
@@ -300,6 +356,23 @@ public sealed class AdjustStockCommandHandler(
 
             return Result<StockMutationResultDto>.Success(ReceiveStockCommandHandler.MapResult(item, movement));
         }, cancellationToken);
+
+        if (result.IsSuccess)
+        {
+            _logger.LogInformation(
+                "Inventory stock adjusted. ProductId={ProductId}, ProductVariantId={ProductVariantId}, WarehouseId={WarehouseId}, QuantityDelta={QuantityDelta}, OnHand={OnHand}, Available={Available}",
+                request.ProductId, request.ProductVariantId, request.WarehouseId, request.QuantityDelta,
+                result.Value.OnHandQuantity, result.Value.AvailableQuantity);
+        }
+        else
+        {
+            _logger.LogWarning(
+                "Inventory stock adjustment failed. ProductId={ProductId}, WarehouseId={WarehouseId}, QuantityDelta={QuantityDelta}, ErrorCodes={ErrorCodes}",
+                request.ProductId, request.WarehouseId, request.QuantityDelta, string.Join(",", result.Errors.Select(e => e.Code)));
+        }
+
+        return result;
+    }
 }
 
 // --- Set Low Stock Threshold ---
@@ -390,10 +463,14 @@ public sealed class TransferStockCommandHandler(
     IInventoryItemRepository items,
     IStockMovementRepository movements,
     InventoryOptions options,
-    TimeProvider timeProvider) : IRequestHandler<TransferStockCommand, Result<StockTransferResultDto>>
+    TimeProvider timeProvider,
+    ILogger<TransferStockCommandHandler>? logger = null) : IRequestHandler<TransferStockCommand, Result<StockTransferResultDto>>
 {
-    public Task<Result<StockTransferResultDto>> Handle(TransferStockCommand request, CancellationToken cancellationToken) =>
-        executor.ExecuteAsync(async ct =>
+    private readonly ILogger<TransferStockCommandHandler> _logger = logger ?? NullLogger<TransferStockCommandHandler>.Instance;
+
+    public async Task<Result<StockTransferResultDto>> Handle(TransferStockCommand request, CancellationToken cancellationToken)
+    {
+        var result = await executor.ExecuteAsync(async ct =>
         {
             var sourceWarehouseId = WarehouseId.From(request.SourceWarehouseId);
             var destWarehouseId = WarehouseId.From(request.DestinationWarehouseId);
@@ -452,4 +529,22 @@ public sealed class TransferStockCommandHandler(
                 transferResult.OutboundMovement.Id.Value,
                 transferResult.InboundMovement.Id.Value));
         }, cancellationToken);
+
+        if (result.IsSuccess)
+        {
+            _logger.LogInformation(
+                "Inventory stock transferred. TransferId={TransferId}, ProductId={ProductId}, ProductVariantId={ProductVariantId}, SourceWarehouseId={SourceWarehouseId}, DestinationWarehouseId={DestinationWarehouseId}, Quantity={Quantity}",
+                result.Value.TransferId, request.ProductId, request.ProductVariantId,
+                request.SourceWarehouseId, request.DestinationWarehouseId, request.Quantity);
+        }
+        else
+        {
+            _logger.LogWarning(
+                "Inventory stock transfer failed. ProductId={ProductId}, SourceWarehouseId={SourceWarehouseId}, DestinationWarehouseId={DestinationWarehouseId}, Quantity={Quantity}, ErrorCodes={ErrorCodes}",
+                request.ProductId, request.SourceWarehouseId, request.DestinationWarehouseId, request.Quantity,
+                string.Join(",", result.Errors.Select(e => e.Code)));
+        }
+
+        return result;
+    }
 }

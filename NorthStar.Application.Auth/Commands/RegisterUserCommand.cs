@@ -31,7 +31,8 @@ public sealed class RegisterUserHandler(IAuthAccounts accounts, ILogger<Register
         }
         else
         {
-            _logger.LogWarning("User registration failed. ErrorCodes={ErrorCodes}",
+            _logger.LogWarning("User registration failed. MaskedEmail={MaskedEmail}, ErrorCodes={ErrorCodes}",
+                LogDataMasker.MaskEmail(request.Email),
                 string.Join(",", result.Errors.Select(e => e.Code)));
         }
 

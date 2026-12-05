@@ -1,8 +1,10 @@
 using System.Diagnostics;
 using Microsoft.AspNetCore.Diagnostics;
 using NorthStar.Api.Common;
+using NorthStarRebuilt.Logging;
 using NorthStarRebuilt.Logging.Enrichers;
 using NorthStarRebuilt.Logging.Middleware;
+using NorthStarRebuilt.Logging.Security;
 
 namespace NorthStarRebuilt.Http;
 
@@ -23,15 +25,23 @@ public sealed class ApiExceptionHandler(ILogger<ApiExceptionHandler> logger) : I
 
         var correlationId = GetCorrelationId(httpContext);
         var traceId = Activity.Current?.TraceId.ToString() ?? httpContext.TraceIdentifier;
-        var userId = RequestContextEnricher.ExtractUserId(httpContext.User);
+        var userId = RequestContextEnricher.ExtractUserId(httpContext.User)
+            ?? (httpContext.Items.TryGetValue(UserContextLoggingMiddleware.UserIdItemKey, out var userObj)
+                ? userObj as string
+                : null);
         var exceptionType = exception.GetType().FullName ?? exception.GetType().Name;
+        var (endpointName, controllerName, actionName) = SerilogSetup.ExtractEndpointMetadata(httpContext);
+        var safeException = SensitiveDataMasker.SanitizeException(exception);
 
         logger.LogError(
-            exception,
-            "Unhandled {ExceptionType} during HTTP {RequestMethod} {RequestPath}. StatusCode={StatusCode}, CorrelationId={CorrelationId}, TraceId={TraceId}, UserId={UserId}",
+            safeException,
+            "Unhandled {ExceptionType} during HTTP {RequestMethod} {RequestPath} ({ControllerName}/{ActionName}, Endpoint={EndpointName}). StatusCode={StatusCode}, CorrelationId={CorrelationId}, TraceId={TraceId}, UserId={UserId}",
             exceptionType,
             httpContext.Request.Method,
             httpContext.Request.Path.Value,
+            controllerName,
+            actionName,
+            endpointName,
             StatusCodes.Status500InternalServerError,
             correlationId,
             traceId,

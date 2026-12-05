@@ -1,5 +1,7 @@
+using System.Data.Common;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using NorthStar.Application.Catalog.Abstractions;
 using NorthStar.Application.Catalog.Common;
@@ -7,6 +9,7 @@ using NorthStar.Application.Catalog.Products.Commands;
 using NorthStar.Application.Catalog.Products.Queries;
 using NorthStar.Domain.Products;
 using NorthStar.Domain.Products.ValueObjects;
+using NorthStar.Persistence.Catalog.ReadModel;
 using Xunit;
 
 namespace NorthStar.Persistence.Catalog.Tests;
@@ -483,6 +486,186 @@ public sealed class ApplicationPersistenceTests
         Assert.Equal("catalog.sku_conflict", Assert.Single(result.Errors).Code);
         await using var inspect = database.CreateContext();
         Assert.Equal(1, await inspect.Products.CountAsync());
+    }
+
+    [SqlServerFact]
+    public async Task Product_listings_project_main_image_stock_and_pricing_without_n_plus_one_queries()
+    {
+        await using var database = await SqlServerTestDatabase.CreateAsync();
+
+        // 1. Primary image has higher SortOrder than non-main image; active in-stock variant + variant price override + discount price.
+        var primaryWithStock = Product.Create(ProductId.New(), ProductName.From("Alpha Coat"), ProductDescription.From("Warm"),
+            ProductPrice.From(200m), ProductSku.From("ALPHA-COAT"));
+        primaryWithStock.SetDiscountPrice(ProductPrice.From(160m));
+        primaryWithStock.SetFeatured(true);
+        var secondaryImage = ProductImage.Create(ProductImageId.New(), primaryWithStock.Id,
+            ProductImageUrl.From("https://example.com/alpha-secondary.jpg"), sortOrder: 0);
+        var primaryImage = ProductImage.Create(ProductImageId.New(), primaryWithStock.Id,
+            ProductImageUrl.From("https://example.com/alpha-main.jpg"), sortOrder: 5);
+        primaryWithStock.AddImage(secondaryImage);
+        primaryWithStock.AddImage(primaryImage, makePrimary: true);
+        var alphaActiveInStock = ProductVariant.Create(ProductVariantId.New(), primaryWithStock.Id,
+            ProductVariantSize.From("M"), ProductVariantColor.From("Black"), ProductVariantSku.From("ALPHA-M"),
+            ProductVariantStockQuantity.From(4), ProductPrice.From(175m));
+        var alphaInactive = ProductVariant.Create(ProductVariantId.New(), primaryWithStock.Id,
+            ProductVariantSize.From("L"), ProductVariantColor.From("Black"), ProductVariantSku.From("ALPHA-L"),
+            ProductVariantStockQuantity.From(10), null);
+        primaryWithStock.AddVariant(alphaActiveInStock);
+        primaryWithStock.AddVariant(alphaInactive);
+        primaryWithStock.SetVariantActive(alphaInactive.Id, false);
+
+        // 2. Fallback image ordering when no image has IsMain = 1: respects SortOrder then Id.
+        var fallbackOrder = Product.Create(ProductId.New(), ProductName.From("Beta Jacket"), ProductDescription.From("Light"),
+            ProductPrice.From(120m), ProductSku.From("BETA-JACKET"));
+        var sortLater = ProductImage.Create(ProductImageId.New(), fallbackOrder.Id,
+            ProductImageUrl.From("https://example.com/beta-sort-2.jpg"), sortOrder: 2);
+        var sortEarlier = ProductImage.Create(ProductImageId.New(), fallbackOrder.Id,
+            ProductImageUrl.From("https://example.com/beta-sort-1.jpg"), sortOrder: 1);
+        fallbackOrder.AddImage(sortLater);
+        fallbackOrder.AddImage(sortEarlier);
+        var betaActiveInStock = ProductVariant.Create(ProductVariantId.New(), fallbackOrder.Id,
+            ProductVariantSize.From("S"), ProductVariantColor.From("Olive"), ProductVariantSku.From("BETA-S"),
+            ProductVariantStockQuantity.From(1), null);
+        fallbackOrder.AddVariant(betaActiveInStock);
+
+        // 3. No images and only zero-stock active variants -> MainImageUrl = null, IsInStock = false.
+        var zeroStockNoImage = Product.Create(ProductId.New(), ProductName.From("Gamma Shirt"), ProductDescription.From("Cotton"),
+            ProductPrice.From(80m), ProductSku.From("GAMMA-SHIRT"));
+        var gammaZero = ProductVariant.Create(ProductVariantId.New(), zeroStockNoImage.Id,
+            ProductVariantSize.From("M"), ProductVariantColor.From("White"), ProductVariantSku.From("GAMMA-M"),
+            ProductVariantStockQuantity.From(0), null);
+        zeroStockNoImage.AddVariant(gammaZero);
+
+        // 4. Only inactive variant with positive stock -> IsInStock = false.
+        var inactiveVariantOnly = Product.Create(ProductId.New(), ProductName.From("Delta Sweater"), ProductDescription.From("Wool"),
+            ProductPrice.From(150m), ProductSku.From("DELTA-SWEATER"));
+        var deltaInactive = ProductVariant.Create(ProductVariantId.New(), inactiveVariantOnly.Id,
+            ProductVariantSize.From("L"), ProductVariantColor.From("Navy"), ProductVariantSku.From("DELTA-L"),
+            ProductVariantStockQuantity.From(25), null);
+        inactiveVariantOnly.AddVariant(deltaInactive);
+        inactiveVariantOnly.SetVariantActive(deltaInactive.Id, false);
+
+        // 5. No variants at all -> IsInStock = false.
+        var noVariants = Product.Create(ProductId.New(), ProductName.From("Epsilon Scarf"), ProductDescription.From("Linen"),
+            ProductPrice.From(60m), ProductSku.From("EPSILON-SCARF"));
+
+        // 6. Soft-deleted product with main image and active in-stock variant -> visible only in Deleted scope.
+        var deletedProduct = Product.Create(ProductId.New(), ProductName.From("Zeta Parka"), ProductDescription.From("Archived"),
+            ProductPrice.From(300m), ProductSku.From("ZETA-PARKA"));
+        var deletedImage = ProductImage.Create(ProductImageId.New(), deletedProduct.Id,
+            ProductImageUrl.From("https://example.com/zeta-main.jpg"), sortOrder: 0);
+        deletedProduct.AddImage(deletedImage, makePrimary: true);
+        deletedProduct.AddVariant(ProductVariant.Create(ProductVariantId.New(), deletedProduct.Id,
+            ProductVariantSize.From("XL"), ProductVariantColor.From("Stone"), ProductVariantSku.From("ZETA-XL"),
+            ProductVariantStockQuantity.From(7), null));
+        deletedProduct.SoftDelete();
+
+        await using (var seed = database.CreateContext())
+        {
+            seed.AddRange(primaryWithStock, fallbackOrder, zeroStockNoImage, inactiveVariantOnly, noVariants, deletedProduct);
+            await seed.SaveChangesAsync();
+            // Clear IsMain on fallbackOrder to verify fallback ordering by SortOrder, Id.
+            await seed.Database.ExecuteSqlInterpolatedAsync(
+                $"UPDATE ProductImages SET IsMain = 0 WHERE ProductId = {fallbackOrder.Id.Value}");
+        }
+
+        var commandCounter = new SqlCommandCounter();
+        var options = new DbContextOptionsBuilder<CatalogDbContext>()
+            .UseSqlServer(database.ConnectionString)
+            .AddInterceptors(commandCounter)
+            .Options;
+        await using var context = new CatalogDbContext(options);
+        var reader = new ProductReadRepository(context);
+
+        var browse = await reader.ListAsync(
+            new(Page: 1, PageSize: 10, Sort: ProductSort.Name, Descending: false),
+            ProductReadScope.Browse, null, CancellationToken.None);
+
+        // Exactly 2 SQL queries (COUNT + projected page SELECT) regardless of product/image/variant count — no N+1.
+        Assert.Equal(2, commandCounter.Count);
+        Assert.Empty(context.ChangeTracker.Entries());
+        Assert.Equal(5, browse.TotalCount);
+        Assert.Equal(["Alpha Coat", "Beta Jacket", "Delta Sweater", "Epsilon Scarf", "Gamma Shirt"],
+            browse.Items.Select(item => item.Name));
+
+        var alpha = browse.Items.Single(item => item.Id == primaryWithStock.Id.Value);
+        Assert.Equal("https://example.com/alpha-main.jpg", alpha.MainImageUrl);
+        Assert.True(alpha.IsInStock);
+        Assert.Equal(200m, alpha.BasePrice);
+        Assert.Equal(160m, alpha.DiscountPrice);
+
+        var beta = browse.Items.Single(item => item.Id == fallbackOrder.Id.Value);
+        Assert.Equal("https://example.com/beta-sort-1.jpg", beta.MainImageUrl);
+        Assert.True(beta.IsInStock);
+
+        var gamma = browse.Items.Single(item => item.Id == zeroStockNoImage.Id.Value);
+        Assert.Null(gamma.MainImageUrl);
+        Assert.False(gamma.IsInStock);
+
+        var delta = browse.Items.Single(item => item.Id == inactiveVariantOnly.Id.Value);
+        Assert.Null(delta.MainImageUrl);
+        Assert.False(delta.IsInStock);
+
+        var epsilon = browse.Items.Single(item => item.Id == noVariants.Id.Value);
+        Assert.Null(epsilon.MainImageUrl);
+        Assert.False(epsilon.IsInStock);
+
+        // Empty result short-circuits after COUNT(*) without running the page projection query.
+        commandCounter.Reset();
+        var empty = await reader.ListAsync(new(Search: "NON-EXISTENT-TERM"), ProductReadScope.Browse, null, CancellationToken.None);
+        Assert.Equal(0, empty.TotalCount);
+        Assert.Empty(empty.Items);
+        Assert.Equal(1, commandCounter.Count);
+
+        // Pagination and sorting remain unchanged.
+        var page1 = await reader.ListAsync(new(Page: 1, PageSize: 2, Sort: ProductSort.BasePrice, Descending: true),
+            ProductReadScope.Browse, null, CancellationToken.None);
+        var page2 = await reader.ListAsync(new(Page: 2, PageSize: 2, Sort: ProductSort.BasePrice, Descending: true),
+            ProductReadScope.Browse, null, CancellationToken.None);
+        Assert.Equal(5, page1.TotalCount);
+        Assert.Equal(["Alpha Coat", "Delta Sweater"], page1.Items.Select(item => item.Name));
+        Assert.Equal(["Beta Jacket", "Gamma Shirt"], page2.Items.Select(item => item.Name));
+        Assert.Equal([true, false], page1.Items.Select(item => item.IsInStock));
+
+        // Deleted scope projects main image and stock for soft-deleted products too.
+        var deleted = await reader.ListAsync(new(PageSize: 10), ProductReadScope.Deleted, null, CancellationToken.None);
+        var zeta = Assert.Single(deleted.Items);
+        Assert.Equal(deletedProduct.Id.Value, zeta.Id);
+        Assert.Equal("https://example.com/zeta-main.jpg", zeta.MainImageUrl);
+        Assert.True(zeta.IsInStock);
+
+        // Product details remain completely unchanged (all images + active variants with price override & stock).
+        var details = await reader.GetAsync(primaryWithStock.Id.Value, ProductReadScope.Browse, CancellationToken.None);
+        Assert.NotNull(details);
+        Assert.Equal(2, details.Images.Count);
+        Assert.Equal(["https://example.com/alpha-secondary.jpg", "https://example.com/alpha-main.jpg"],
+            details.Images.Select(image => image.ImageUrl));
+        var activeVariant = Assert.Single(details.Variants);
+        Assert.Equal(alphaActiveInStock.Id.Value, activeVariant.Id);
+        Assert.Equal(4, activeVariant.StockQuantity);
+        Assert.Equal(175m, activeVariant.PriceOverride);
+    }
+
+    private sealed class SqlCommandCounter : DbCommandInterceptor
+    {
+        public int Count { get; private set; }
+        public void Reset() => Count = 0;
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            Count++;
+            return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
+        }
+
+        public override ValueTask<InterceptionResult<object>> ScalarExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<object> result,
+            CancellationToken cancellationToken = default)
+        {
+            Count++;
+            return base.ScalarExecutingAsync(command, eventData, result, cancellationToken);
+        }
     }
 
     private static T Success<T>(Result<T> result)

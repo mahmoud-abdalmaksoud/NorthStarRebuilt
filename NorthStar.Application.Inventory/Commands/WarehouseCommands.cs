@@ -1,5 +1,7 @@
 using FluentValidation;
 using MediatR;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using NorthStar.Application.Inventory.Abstractions;
 using NorthStar.Application.Inventory.Queries;
 using NorthStar.Domain.Inventory;
@@ -34,10 +36,14 @@ public sealed class CreateWarehouseCommandValidator : AbstractValidator<CreateWa
 public sealed class CreateWarehouseCommandHandler(
     InventoryCommandExecutor executor,
     IWarehouseRepository warehouses,
-    TimeProvider timeProvider) : IRequestHandler<CreateWarehouseCommand, Result<WarehouseDto>>
+    TimeProvider timeProvider,
+    ILogger<CreateWarehouseCommandHandler>? logger = null) : IRequestHandler<CreateWarehouseCommand, Result<WarehouseDto>>
 {
-    public Task<Result<WarehouseDto>> Handle(CreateWarehouseCommand request, CancellationToken cancellationToken) =>
-        executor.ExecuteAsync(async ct =>
+    private readonly ILogger<CreateWarehouseCommandHandler> _logger = logger ?? NullLogger<CreateWarehouseCommandHandler>.Instance;
+
+    public async Task<Result<WarehouseDto>> Handle(CreateWarehouseCommand request, CancellationToken cancellationToken)
+    {
+        var result = await executor.ExecuteAsync(async ct =>
         {
             var code = WarehouseCode.From(request.Code);
             if (await warehouses.ExistsByCodeAsync(code, excludeId: null, ct))
@@ -51,6 +57,20 @@ public sealed class CreateWarehouseCommandHandler(
 
             return Result<WarehouseDto>.Success(MapDto(warehouse));
         }, cancellationToken, retryOnConcurrency: false);
+
+        if (result.IsSuccess)
+        {
+            _logger.LogInformation("Warehouse created. WarehouseId={WarehouseId}, WarehouseCode={WarehouseCode}",
+                result.Value.Id, result.Value.Code);
+        }
+        else
+        {
+            _logger.LogWarning("Warehouse creation failed. WarehouseCode={WarehouseCode}, ErrorCodes={ErrorCodes}",
+                request.Code, string.Join(",", result.Errors.Select(e => e.Code)));
+        }
+
+        return result;
+    }
 
     internal static WarehouseDto MapDto(Warehouse w) => new(
         w.Id.Value,
@@ -125,10 +145,14 @@ public sealed class SetWarehouseActiveCommandValidator : AbstractValidator<SetWa
 public sealed class SetWarehouseActiveCommandHandler(
     InventoryCommandExecutor executor,
     IWarehouseRepository warehouses,
-    TimeProvider timeProvider) : IRequestHandler<SetWarehouseActiveCommand, Result<WarehouseDto>>
+    TimeProvider timeProvider,
+    ILogger<SetWarehouseActiveCommandHandler>? logger = null) : IRequestHandler<SetWarehouseActiveCommand, Result<WarehouseDto>>
 {
-    public Task<Result<WarehouseDto>> Handle(SetWarehouseActiveCommand request, CancellationToken cancellationToken) =>
-        executor.ExecuteAsync(async ct =>
+    private readonly ILogger<SetWarehouseActiveCommandHandler> _logger = logger ?? NullLogger<SetWarehouseActiveCommandHandler>.Instance;
+
+    public async Task<Result<WarehouseDto>> Handle(SetWarehouseActiveCommand request, CancellationToken cancellationToken)
+    {
+        var result = await executor.ExecuteAsync(async ct =>
         {
             var warehouse = await warehouses.GetForUpdateAsync(WarehouseId.From(request.WarehouseId), ct);
             if (warehouse is null)
@@ -140,4 +164,18 @@ public sealed class SetWarehouseActiveCommandHandler(
 
             return Result<WarehouseDto>.Success(CreateWarehouseCommandHandler.MapDto(warehouse));
         }, cancellationToken);
+
+        if (result.IsSuccess)
+        {
+            _logger.LogInformation("Warehouse active status updated. WarehouseId={WarehouseId}, IsActive={IsActive}",
+                request.WarehouseId, request.IsActive);
+        }
+        else
+        {
+            _logger.LogWarning("Set warehouse active status failed. WarehouseId={WarehouseId}, ErrorCodes={ErrorCodes}",
+                request.WarehouseId, string.Join(",", result.Errors.Select(e => e.Code)));
+        }
+
+        return result;
+    }
 }

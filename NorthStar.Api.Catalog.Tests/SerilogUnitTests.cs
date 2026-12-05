@@ -1,15 +1,20 @@
 using System.Data;
 using System.Net;
+using FluentValidation;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc.Controllers;
+using Microsoft.AspNetCore.Routing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
 using NorthStarRebuilt.Logging;
 using NorthStarRebuilt.Logging.Configuration;
 using NorthStarRebuilt.Logging.Enrichers;
 using NorthStarRebuilt.Logging.Middleware;
 using NorthStarRebuilt.Logging.Security;
 using Serilog;
+using Serilog.AspNetCore;
 using Serilog.Core;
 using Serilog.Events;
 using Serilog.Sinks.MSSqlServer;
@@ -26,6 +31,8 @@ public sealed class SerilogUnitTests
         {
             BatchPostingLimit = 75,
             BatchPeriodSeconds = 3,
+            QueueLimit = 5_000,
+            RetryTimeLimitSeconds = 45,
             EagerlyEmitFirstEvent = true
         };
 
@@ -36,7 +43,27 @@ public sealed class SerilogUnitTests
         Assert.False(sinkOptions.AutoCreateSqlDatabase);
         Assert.Equal(75, sinkOptions.BatchPostingLimit);
         Assert.Equal(TimeSpan.FromSeconds(3), sinkOptions.BatchPeriod);
-        Assert.False(sinkOptions.UseSqlBulkCopy);
+        Assert.True(sinkOptions.UseSqlBulkCopy);
+
+        var batchingOptions = SerilogSetup.CreateSqlServerBatchingOptions(dbOptions);
+        Assert.Equal(75, batchingOptions.BatchSizeLimit);
+        Assert.Equal(TimeSpan.FromSeconds(3), batchingOptions.BufferingTimeLimit);
+        Assert.Equal(5_000, batchingOptions.QueueLimit);
+        Assert.Equal(TimeSpan.FromSeconds(45), batchingOptions.RetryTimeLimit);
+        Assert.True(batchingOptions.EagerlyEmitFirstEvent);
+
+        // Verify extreme configuration values are safely clamped.
+        var clamped = SerilogSetup.CreateSqlServerBatchingOptions(new DatabaseLoggingOptions
+        {
+            BatchPostingLimit = 99_999,
+            BatchPeriodSeconds = 0,
+            QueueLimit = 10,
+            RetryTimeLimitSeconds = 1_000
+        });
+        Assert.Equal(1000, clamped.BatchSizeLimit);
+        Assert.Equal(TimeSpan.FromSeconds(1), clamped.BufferingTimeLimit);
+        Assert.Equal(100, clamped.QueueLimit);
+        Assert.Equal(TimeSpan.FromSeconds(300), clamped.RetryTimeLimit);
 
         var columns = SerilogSetup.CreateSqlServerColumnOptions();
         Assert.DoesNotContain(StandardColumn.Properties, columns.Store);
@@ -176,6 +203,164 @@ public sealed class SerilogUnitTests
         Assert.False(new LogRetentionOptions { CleanupIntervalMinutes = 0 }.IsValid());
         Assert.False(new LogRetentionOptions { BatchSize = 5 }.IsValid());
         Assert.False(new LogRetentionOptions { MaxBatchesPerRun = 0 }.IsValid());
+    }
+
+    [Fact]
+    public void Sensitive_data_masking_covers_nested_objects_collections_query_strings_emails_and_exceptions()
+    {
+        var sink = new InMemoryLogEventSink();
+        using var logger = new LoggerConfiguration()
+            .MinimumLevel.Verbose()
+            .Enrich.With<SensitiveDataEnricher>()
+            .Destructure.With<SensitiveDataDestructuringPolicy>()
+            .WriteTo.Sink(sink)
+            .CreateLogger();
+
+        var nestedOrder = new
+        {
+            OrderId = "ORD-NESTED-1",
+            Payment = new
+            {
+                Provider = "simulated",
+                CardNumber = "4532-0151-1283-0366",
+                Cvv = "991",
+                WebhookSecret = "whsec_live_supersecret"
+            },
+            Attempts = new[]
+            {
+                new { Attempt = 1, ApiKey = "sk_nested_111", Status = "Failed" },
+                new { Attempt = 2, ApiKey = "sk_nested_222", Status = "Succeeded" }
+            }
+        };
+
+        logger.Information("Nested checkout {@Order} url={Url}",
+            nestedOrder,
+            "https://api.northstar.test/callback?page=2&access_token=tok_secret_99&sort=asc");
+
+        var logEvent = Assert.Single(sink.Events);
+        var rendered = logEvent.RenderMessage();
+        Assert.Contains("ORD-NESTED-1", rendered, StringComparison.Ordinal);
+        Assert.Contains("page=2", rendered, StringComparison.Ordinal);
+        Assert.Contains("sort=asc", rendered, StringComparison.Ordinal);
+        Assert.DoesNotContain("4532-0151-1283-0366", rendered, StringComparison.Ordinal);
+        Assert.DoesNotContain("991", rendered, StringComparison.Ordinal);
+        Assert.DoesNotContain("whsec_live_supersecret", rendered, StringComparison.Ordinal);
+        Assert.DoesNotContain("sk_nested_111", rendered, StringComparison.Ordinal);
+        Assert.DoesNotContain("sk_nested_222", rendered, StringComparison.Ordinal);
+        Assert.DoesNotContain("tok_secret_99", rendered, StringComparison.Ordinal);
+
+        Assert.Equal("a***@example.com", LogDataMasker.MaskEmail("alice@example.com"));
+        Assert.Equal("*@b.com", LogDataMasker.MaskEmail("a@b.com"));
+        Assert.Equal(LogDataMasker.RedactedValue, LogDataMasker.MaskEmail("   "));
+
+        var safeException = new InvalidOperationException("Order total mismatch");
+        Assert.Same(safeException, SensitiveDataMasker.SanitizeException(safeException));
+
+        var jwt = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJ1c2VyLTQ1NiJ9.dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
+        var leakyException = new InvalidOperationException(
+            $"Gateway failed with Authorization: Bearer {jwt}",
+            new ArgumentException("Rejected password=UltraSecretPassword99"));
+        var sanitized = SensitiveDataMasker.SanitizeException(leakyException);
+
+        Assert.NotSame(leakyException, sanitized);
+        var sanitizedText = sanitized.ToString();
+        Assert.Contains("System.InvalidOperationException", sanitizedText, StringComparison.Ordinal);
+        Assert.Contains("System.ArgumentException", sanitizedText, StringComparison.Ordinal);
+        Assert.Contains(SensitiveDataMasker.RedactedValue, sanitizedText, StringComparison.Ordinal);
+        Assert.DoesNotContain(jwt, sanitizedText, StringComparison.Ordinal);
+        Assert.DoesNotContain("UltraSecretPassword99", sanitizedText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Request_logging_levels_and_endpoint_metadata_extraction_cover_mvc_and_minimal_endpoints()
+    {
+        var options = new RequestLoggingOptions();
+        SerilogSetup.ConfigureRequestLogging(options);
+
+        HttpContext MakeContext(string path, int statusCode)
+        {
+            var ctx = new DefaultHttpContext();
+            ctx.Request.Path = path;
+            ctx.Response.StatusCode = statusCode;
+            return ctx;
+        }
+
+        Assert.Equal(LogEventLevel.Information, options.GetLevel(MakeContext("/api/catalog/products", 200), 12.5, null));
+        Assert.Equal(LogEventLevel.Warning, options.GetLevel(MakeContext("/api/catalog/products", 404), 5.0, null));
+        Assert.Equal(LogEventLevel.Error, options.GetLevel(MakeContext("/api/catalog/products", 500), 8.0, null));
+        Assert.Equal(LogEventLevel.Error, options.GetLevel(MakeContext("/api/catalog/products", 200), 8.0, new InvalidOperationException()));
+        Assert.Equal(LogEventLevel.Debug, options.GetLevel(MakeContext("/api/catalog/products", 499), 3.0, null));
+        Assert.Equal(LogEventLevel.Debug, options.GetLevel(MakeContext("/health/live", 200), 1.0, null));
+        Assert.Equal(LogEventLevel.Debug, options.GetLevel(MakeContext("/api/health", 200), 1.0, null));
+
+        var mvcContext = new DefaultHttpContext();
+        mvcContext.SetEndpoint(new Endpoint(
+            _ => Task.CompletedTask,
+            new EndpointMetadataCollection(new ControllerActionDescriptor
+            {
+                ControllerName = "Orders",
+                ActionName = "Place"
+            }),
+            "NorthStar.Api.Orders.Controllers.OrdersController.Place"));
+
+        var mvcMeta = SerilogSetup.ExtractEndpointMetadata(mvcContext);
+        Assert.Equal("NorthStar.Api.Orders.Controllers.OrdersController.Place", mvcMeta.EndpointName);
+        Assert.Equal("Orders", mvcMeta.ControllerName);
+        Assert.Equal("Place", mvcMeta.ActionName);
+
+        var minimalContext = new DefaultHttpContext();
+        minimalContext.SetEndpoint(new Endpoint(
+            _ => Task.CompletedTask,
+            new EndpointMetadataCollection(new EndpointNameMetadata("HealthLive")),
+            "HTTP: GET /health/live"));
+
+        var minimalMeta = SerilogSetup.ExtractEndpointMetadata(minimalContext);
+        Assert.Equal("HealthLive", minimalMeta.EndpointName);
+        Assert.Null(minimalMeta.ControllerName);
+        Assert.Null(minimalMeta.ActionName);
+    }
+
+    [Fact]
+    public async Task ValidationBehavior_logs_debug_metadata_without_raw_input_values()
+    {
+        var logger = new RecordingLogger<ValidationBehavior<SampleValidatedRequest, Result<string>>>();
+        var behavior = new ValidationBehavior<SampleValidatedRequest, Result<string>>(
+            [new SampleValidatedRequestValidator()],
+            logger);
+
+        var result = await behavior.Handle(
+            new SampleValidatedRequest("SuperSecretRawInput!999"),
+            _ => Task.FromResult(Result<string>.Success("ok")),
+            CancellationToken.None);
+
+        Assert.False(result.IsSuccess);
+        var entry = Assert.Single(logger.Entries);
+        Assert.Equal(LogLevel.Debug, entry.Level);
+        Assert.Contains("SampleValidatedRequest", entry.Message, StringComparison.Ordinal);
+        Assert.Contains("sample.validation", entry.Message, StringComparison.Ordinal);
+        Assert.Contains("SecretField", entry.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("SuperSecretRawInput!999", entry.Message, StringComparison.Ordinal);
+    }
+
+    private sealed record SampleValidatedRequest(string SecretField) : IValidatedRequest
+    {
+        public string ValidationErrorCode => "sample.validation";
+    }
+
+    private sealed class SampleValidatedRequestValidator : AbstractValidator<SampleValidatedRequest>
+    {
+        public SampleValidatedRequestValidator() =>
+            RuleFor(x => x.SecretField).MaximumLength(5);
+    }
+
+    private sealed class RecordingLogger<T> : ILogger<T>
+    {
+        public List<(LogLevel Level, string Message)> Entries { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter) =>
+            Entries.Add((logLevel, formatter(state, exception)));
     }
 
     private sealed class InMemoryLogEventSink : ILogEventSink

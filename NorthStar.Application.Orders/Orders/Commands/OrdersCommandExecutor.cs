@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using NorthStar.Application.Orders.Abstractions;
 
 namespace NorthStar.Application.Orders.Commands;
@@ -6,8 +8,13 @@ namespace NorthStar.Application.Orders.Commands;
 /// Manages atomic Orders database transactions, bounded optimistic concurrency retries,
 /// and mapping of SQL unique constraint violations into explicit Orders business errors.
 /// </summary>
-public sealed class OrdersCommandExecutor(IOrdersUnitOfWork unitOfWork, OrdersOptions options)
+public sealed class OrdersCommandExecutor(
+    IOrdersUnitOfWork unitOfWork,
+    OrdersOptions options,
+    ILogger<OrdersCommandExecutor>? logger = null)
 {
+    private readonly ILogger<OrdersCommandExecutor> _logger = logger ?? NullLogger<OrdersCommandExecutor>.Instance;
+
     public async Task<Result<T>> ExecuteAsync<T>(
         Func<CancellationToken, Task<Result<T>>> operation,
         CancellationToken cancellationToken,
@@ -34,11 +41,20 @@ public sealed class OrdersCommandExecutor(IOrdersUnitOfWork unitOfWork, OrdersOp
             {
                 await unitOfWork.RollbackAsync(CancellationToken.None);
                 if (attempt == maxAttempts)
+                {
+                    _logger.LogWarning("Orders command exhausted optimistic concurrency retries. ResultType={ResultType}, Attempts={Attempts}",
+                        typeof(T).Name, maxAttempts);
                     return Result<T>.Failure(OrdersErrors.ConcurrentModification);
+                }
+
+                _logger.LogDebug("Orders command encountered concurrency conflict; retrying. ResultType={ResultType}, Attempt={Attempt}, MaxAttempts={MaxAttempts}",
+                    typeof(T).Name, attempt, maxAttempts);
             }
             catch (OrdersUniqueConstraintException exception)
             {
                 await unitOfWork.RollbackAsync(CancellationToken.None);
+                _logger.LogWarning("Orders command hit unique constraint violation. ConstraintKind={ConstraintKind}, ResultType={ResultType}",
+                    exception.Kind, typeof(T).Name);
                 return Result<T>.Failure(MapUniqueConstraintError(exception.Kind));
             }
             catch

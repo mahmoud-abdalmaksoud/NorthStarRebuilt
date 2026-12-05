@@ -1,5 +1,7 @@
 using FluentValidation;
 using MediatR;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using NorthStar.Application.Catalog.Abstractions;
 using NorthStar.Application.Catalog.Common;
 using NorthStar.Application.Catalog.Products.Queries;
@@ -47,26 +49,64 @@ public sealed class CatalogLookupCommandExecutor(ICatalogUnitOfWork unitOfWork)
     }
 }
 
-public sealed class CreateBrandHandler(IProductWriteRepository repository, CatalogLookupCommandExecutor executor)
+public sealed class CreateBrandHandler(
+    IProductWriteRepository repository,
+    CatalogLookupCommandExecutor executor,
+    ILogger<CreateBrandHandler>? logger = null)
     : IRequestHandler<CreateBrand, Result<BrandLookupDto>>
 {
-    public Task<Result<BrandLookupDto>> Handle(CreateBrand request, CancellationToken cancellationToken) =>
-        executor.CreateAsync(() =>
+    private readonly ILogger<CreateBrandHandler> _logger = logger ?? NullLogger<CreateBrandHandler>.Instance;
+
+    public async Task<Result<BrandLookupDto>> Handle(CreateBrand request, CancellationToken cancellationToken)
+    {
+        var result = await executor.CreateAsync(() =>
         {
             var brand = Brand.Create(BrandId.New(), BrandName.From(request.Name));
             repository.Add(brand);
             return new BrandLookupDto(brand.Id.Value, brand.Name.Value);
         }, cancellationToken);
+
+        if (result.IsSuccess)
+        {
+            _logger.LogInformation("Brand created. BrandId={BrandId}, BrandName={BrandName}", result.Value.Id, result.Value.Name);
+        }
+        else
+        {
+            _logger.LogWarning("Brand creation failed. BrandName={BrandName}, ErrorCodes={ErrorCodes}",
+                request.Name, string.Join(",", result.Errors.Select(e => e.Code)));
+        }
+
+        return result;
+    }
 }
 
-public sealed class CreateCategoryHandler(IProductWriteRepository repository, CatalogLookupCommandExecutor executor)
+public sealed class CreateCategoryHandler(
+    IProductWriteRepository repository,
+    CatalogLookupCommandExecutor executor,
+    ILogger<CreateCategoryHandler>? logger = null)
     : IRequestHandler<CreateCategory, Result<CategoryLookupDto>>
 {
-    public Task<Result<CategoryLookupDto>> Handle(CreateCategory request, CancellationToken cancellationToken) =>
-        executor.CreateAsync(() =>
+    private readonly ILogger<CreateCategoryHandler> _logger = logger ?? NullLogger<CreateCategoryHandler>.Instance;
+
+    public async Task<Result<CategoryLookupDto>> Handle(CreateCategory request, CancellationToken cancellationToken)
+    {
+        var result = await executor.CreateAsync(() =>
         {
             var category = Category.Create(CategoryId.New(), CategoryName.From(request.Name));
             repository.Add(category);
             return new CategoryLookupDto(category.Id.Value, category.Name.Value, null);
         }, cancellationToken);
+
+        if (result.IsSuccess)
+        {
+            _logger.LogInformation("Category created. CategoryId={CategoryId}, CategoryName={CategoryName}", result.Value.Id, result.Value.Name);
+        }
+        else
+        {
+            _logger.LogWarning("Category creation failed. CategoryName={CategoryName}, ErrorCodes={ErrorCodes}",
+                request.Name, string.Join(",", result.Errors.Select(e => e.Code)));
+        }
+
+        return result;
+    }
 }

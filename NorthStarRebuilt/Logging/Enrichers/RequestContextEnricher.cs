@@ -43,7 +43,11 @@ public sealed class RequestContextEnricher(
             logEvent.AddPropertyIfAbsent(propertyFactory.CreateProperty("TraceId", traceId));
         }
 
-        var userId = CorrelationContext.CurrentUserId ?? ExtractUserId(httpContext?.User);
+        var userId = CorrelationContext.CurrentUserId
+            ?? ExtractUserId(httpContext?.User)
+            ?? (httpContext?.Items.TryGetValue(Middleware.UserContextLoggingMiddleware.UserIdItemKey, out var userItem) == true
+                ? userItem as string
+                : null);
         if (!string.IsNullOrWhiteSpace(userId))
         {
             logEvent.AddPropertyIfAbsent(propertyFactory.CreateProperty("UserId", userId));

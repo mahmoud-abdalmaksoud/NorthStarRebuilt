@@ -53,9 +53,18 @@ public sealed class OrdersOutboxProcessor(
             catch (Exception exception) when (exception is not OperationCanceledException)
             {
                 message.MarkFailed(exception.Message);
-                logger.LogWarning(exception,
-                    "Failed to publish orders outbox message {MessageId} ({EventType}) on attempt {Attempt}.",
-                    message.Id, message.EventType, message.RetryCount);
+                if (message.RetryCount >= options.OutboxMaxRetryAttempts)
+                {
+                    logger.LogError(exception,
+                        "Orders outbox message {MessageId} ({EventType}) exhausted retries ({Attempt}/{MaxAttempts}) and is dead-lettered.",
+                        message.Id, message.EventType, message.RetryCount, options.OutboxMaxRetryAttempts);
+                }
+                else
+                {
+                    logger.LogWarning(exception,
+                        "Failed to publish orders outbox message {MessageId} ({EventType}) on attempt {Attempt}/{MaxAttempts}.",
+                        message.Id, message.EventType, message.RetryCount, options.OutboxMaxRetryAttempts);
+                }
             }
         }
 

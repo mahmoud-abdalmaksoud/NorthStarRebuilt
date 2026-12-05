@@ -173,15 +173,28 @@ public sealed class SqlServerHttpTests
         var parent = Category.Create(CategoryId.New(), CategoryName.From("Clothing"));
         var category = Category.Create(CategoryId.New(), CategoryName.From("Jackets"), parent);
         var brand = Brand.Create(BrandId.New(), BrandName.From("North Star"));
-        var product = Product.Create(ProductId.New(), ProductName.From("Jacket Blue"), ProductDescription.From(""),
+        var product = Product.Create(ProductId.New(), ProductName.From("Jacket Blue"), ProductDescription.From("Detailed description"),
             ProductPrice.From(100), ProductSku.From("BLUE"));
         product.AssignBrand(brand);
         product.AssignCategory(category);
+        product.SetDiscountPrice(ProductPrice.From(85));
+        var nonMainImage = ProductImage.Create(ProductImageId.New(), product.Id,
+            ProductImageUrl.From("https://example.com/blue-alt.jpg"), sortOrder: 0);
+        var mainImage = ProductImage.Create(ProductImageId.New(), product.Id,
+            ProductImageUrl.From("https://example.com/blue-main.jpg"), sortOrder: 1);
+        product.AddImage(nonMainImage);
+        product.AddImage(mainImage, makePrimary: true);
+        product.AddVariant(ProductVariant.Create(ProductVariantId.New(), product.Id,
+            ProductVariantSize.From("M"), ProductVariantColor.From("Blue"), ProductVariantSku.From("BLUE-M"),
+            ProductVariantStockQuantity.From(3), ProductPrice.From(95)));
         var review = ProductReview.Create(ProductReviewId.New(), product.Id, "private-review-author",
             ProductReviewRating.From(5), ProductReviewComment.From("Great"));
         product.AddReview(review);
         var other = Product.Create(ProductId.New(), ProductName.From("Crimson Jacket"), ProductDescription.From(""),
             ProductPrice.From(120), ProductSku.From("RED"));
+        other.AddVariant(ProductVariant.Create(ProductVariantId.New(), other.Id,
+            ProductVariantSize.From("S"), ProductVariantColor.From("Red"), ProductVariantSku.From("RED-S"),
+            ProductVariantStockQuantity.From(0), null));
         await using (var context = database.CreateContext())
         {
             context.Products.AddRange(product, other);
@@ -192,7 +205,32 @@ public sealed class SqlServerHttpTests
         using var client = factory.CreateAdminClient();
         var page = await client.GetFromJsonAsync<PagedResult<ProductSummaryDto>>("/api/catalog/products?search=jacket&pageSize=1&sort=name&descending=false");
         Assert.Equal(2, page!.TotalCount);
-        Assert.Equal("Jacket Blue", Assert.Single(page.Items).Name);
+        var firstSummary = Assert.Single(page.Items);
+        Assert.Equal("Jacket Blue", firstSummary.Name);
+        Assert.Equal("https://example.com/blue-main.jpg", firstSummary.MainImageUrl);
+        Assert.True(firstSummary.IsInStock);
+        Assert.Equal(100m, firstSummary.BasePrice);
+        Assert.Equal(85m, firstSummary.DiscountPrice);
+
+        // Verify listing JSON exposes lightweight card fields without images/variants/description collections.
+        var listingJson = await client.GetFromJsonAsync<JsonElement>("/api/catalog/products?sort=name&descending=false");
+        var listingItems = listingJson.GetProperty("items").EnumerateArray().ToArray();
+        Assert.Equal(2, listingItems.Length);
+        Assert.Equal("https://example.com/blue-main.jpg", listingItems[1].GetProperty("mainImageUrl").GetString());
+        Assert.True(listingItems[1].GetProperty("isInStock").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, listingItems[0].GetProperty("mainImageUrl").ValueKind);
+        Assert.False(listingItems[0].GetProperty("isInStock").GetBoolean());
+        Assert.False(listingItems[1].TryGetProperty("images", out _));
+        Assert.False(listingItems[1].TryGetProperty("variants", out _));
+        Assert.False(listingItems[1].TryGetProperty("description", out _));
+
+        // Product details endpoint still returns full product details, all images, and variants.
+        var publicDetails = await client.GetFromJsonAsync<ProductDetailsDto>($"/api/catalog/products/{product.Id.Value}");
+        Assert.NotNull(publicDetails);
+        Assert.Equal("Detailed description", publicDetails.Description);
+        Assert.Equal(2, publicDetails.Images.Count);
+        Assert.Single(publicDetails.Variants);
+        Assert.Equal(95m, publicDetails.Variants[0].PriceOverride);
         var filtered = await client.GetFromJsonAsync<PagedResult<ProductSummaryDto>>($"/api/catalog/products?brandId={brand.Id.Value}&categoryId={category.Id.Value}");
         Assert.Equal(product.Id.Value, Assert.Single(filtered!.Items).Id);
         var brands = await client.GetFromJsonAsync<BrandLookupDto[]>("/api/catalog/brands");

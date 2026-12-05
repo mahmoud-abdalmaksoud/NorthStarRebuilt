@@ -1,3 +1,4 @@
+using NorthStar.Application.Payments.Abstractions;
 using NorthStar.Domain.Orders.ValueObjects;
 
 namespace NorthStar.Application.Orders.Abstractions;
@@ -7,13 +8,17 @@ public sealed record CreatePaymentIntentRequest(
     string OrderNumber,
     string CustomerId,
     Money Amount,
-    string IdempotencyKey);
+    string IdempotencyKey,
+    OrderPaymentSnapshot? OrderSnapshot = null);
 
 public sealed record PaymentIntentResult(
     string Provider,
     string PaymentIntentId,
     string? ClientSecret,
-    string Status);
+    string Status,
+    string? CheckoutUrl = null,
+    string? SessionId = null,
+    DateTime? ExpiresAtUtc = null);
 
 public sealed record RefundPaymentRequest(
     Guid OrderId,

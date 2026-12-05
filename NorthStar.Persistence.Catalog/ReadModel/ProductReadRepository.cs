@@ -29,16 +29,21 @@ internal sealed class ProductReadRepository(CatalogDbContext context) : IProduct
         if (scope == ProductReadScope.Admin && isActive.HasValue) query = query.Where(product => product.IsActive == isActive);
 
         var count = await query.CountAsync(cancellationToken);
+        if (count == 0)
+            return new([], search.Page, search.PageSize, 0);
+
         var orderedQuery = searchTerm is null
             ? Sort(query, search)
             : query.OrderByDescending(ProductSearchRanking.BuildScore(searchTerm));
         var page = orderedQuery.ThenBy(product => product.Id)
             .Skip(checked((search.Page - 1) * search.PageSize)).Take(search.PageSize);
+        var images = Rows(context.ImageRows, scope).AsNoTracking();
+        var variants = Rows(context.VariantRows, scope).AsNoTracking();
         var rows = await (
             from product in page
-            join brand in context.BrandRows on product.BrandId equals (Guid?)brand.Id into brands
+            join brand in context.BrandRows.AsNoTracking() on product.BrandId equals (Guid?)brand.Id into brands
             from brand in brands.DefaultIfEmpty()
-            join category in context.CategoryRows on product.CategoryId equals (Guid?)category.Id into categories
+            join category in context.CategoryRows.AsNoTracking() on product.CategoryId equals (Guid?)category.Id into categories
             from category in categories.DefaultIfEmpty()
             select new SummaryRow
             {
@@ -46,12 +51,24 @@ internal sealed class ProductReadRepository(CatalogDbContext context) : IProduct
                 DiscountPrice = product.DiscountPrice, IsActive = product.IsActive, IsFeatured = product.IsFeatured,
                 AverageRating = product.AverageRating, RowVersion = product.RowVersion,
                 BrandId = product.BrandId, BrandName = brand!.Name, CategoryId = product.CategoryId,
-                CategoryName = category!.Name, CreatedAt = product.CreatedAt, DeletedAt = product.DeletedAt
+                CategoryName = category!.Name, CreatedAt = product.CreatedAt, DeletedAt = product.DeletedAt,
+                MainImageUrl = images
+                    .Where(image => image.ProductId == product.Id)
+                    .OrderByDescending(image => image.IsMain)
+                    .ThenBy(image => image.SortOrder)
+                    .ThenBy(image => image.Id)
+                    .Select(image => image.ImageUrl)
+                    .FirstOrDefault(),
+                IsInStock = variants.Any(variant =>
+                    variant.ProductId == product.Id &&
+                    variant.IsActive &&
+                    variant.StockQuantity > 0)
             }).ToListAsync(cancellationToken);
 
         return new(rows.Select(row => new ProductSummaryDto(row.Id, row.Name, row.SKU, row.BasePrice, row.DiscountPrice,
             row.IsActive, row.IsFeatured, row.AverageRating, Convert.ToBase64String(row.RowVersion),
-            row.BrandId, row.BrandName, row.CategoryId, row.CategoryName, row.CreatedAt, row.DeletedAt)).ToArray(),
+            row.BrandId, row.BrandName, row.CategoryId, row.CategoryName, row.CreatedAt, row.DeletedAt,
+            row.MainImageUrl, row.IsInStock)).ToArray(),
             search.Page, search.PageSize, count);
     }
 
@@ -172,7 +189,7 @@ internal sealed class ProductReadRepository(CatalogDbContext context) : IProduct
 
     private IQueryable<ProductRow> Products(ProductReadScope scope)
     {
-        var query = Rows(context.ProductRows, scope);
+        var query = Rows(context.ProductRows, scope).AsNoTracking();
         return scope switch
         {
             ProductReadScope.Browse => query.Where(row => row.IsActive),
@@ -217,5 +234,7 @@ internal sealed class ProductReadRepository(CatalogDbContext context) : IProduct
         public string? CategoryName { get; init; }
         public DateTime CreatedAt { get; init; }
         public DateTime? DeletedAt { get; init; }
+        public string? MainImageUrl { get; init; }
+        public bool IsInStock { get; init; }
     }
 }

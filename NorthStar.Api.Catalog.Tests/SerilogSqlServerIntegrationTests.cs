@@ -171,6 +171,12 @@ public sealed class SerilogSqlServerIntegrationTests
             Assert.Equal(HttpStatusCode.OK, okResponse.StatusCode);
             Assert.Equal("corr-http-auth-01", okResponse.Headers.GetValues(CorrelationIdMiddleware.HeaderName).Single());
 
+            // 2b. Minimal/health endpoint request -> logged at Debug with EndpointName.
+            using var healthRequest = new HttpRequestMessage(HttpMethod.Get, "/health/live");
+            healthRequest.Headers.Add(CorrelationIdMiddleware.HeaderName, "corr-health-01");
+            using var healthResponse = await client.SendAsync(healthRequest);
+            Assert.Equal(HttpStatusCode.OK, healthResponse.StatusCode);
+
             // 3. HTTP request WITHOUT Correlation ID -> auto-generated and returned in response headers.
             using var anonClient = factory.CreateClient();
             using var genResponse = await anonClient.GetAsync("/api/catalog/products");
@@ -178,7 +184,7 @@ public sealed class SerilogSqlServerIntegrationTests
             var generatedCorrelationId = genResponse.Headers.GetValues(CorrelationIdMiddleware.HeaderName).Single();
             Assert.False(string.IsNullOrWhiteSpace(generatedCorrelationId));
 
-            // 4. Unhandled exception in request pipeline -> logged ONCE with stack trace, inner exception, correlationId, userId.
+            // 4. Unhandled exception in request pipeline (including embedded secret) -> logged ONCE, sanitized, with stack trace, inner exception, endpoint metadata, correlationId, userId.
             sender.ShouldThrow = true;
             using var failRequest = new HttpRequestMessage(HttpMethod.Get, "/api/catalog/products");
             failRequest.Headers.Add(CorrelationIdMiddleware.HeaderName, exceptionCorrelationId);
@@ -228,7 +234,8 @@ public sealed class SerilogSqlServerIntegrationTests
             Assert.Contains("ORD-I1", propsText);
         }
 
-        // Verify authenticated HTTP request log captured method, path, status, elapsed ms, correlation ID, trace ID, user ID.
+        // Verify authenticated HTTP request log captured method, path, status, elapsed ms, correlation ID, trace ID, user ID,
+        // plus DiagnosticContext enrichment (ControllerName, ActionName, EndpointName, RequestScheme, RequestHost, ContentType).
         var httpLog = allLogs.SingleOrDefault(l =>
             l.CorrelationId == "corr-http-auth-01" &&
             l.StatusCode == 200 &&
@@ -239,8 +246,28 @@ public sealed class SerilogSqlServerIntegrationTests
         Assert.Equal("user-http-99", httpLog.UserId);
         Assert.False(string.IsNullOrWhiteSpace(httpLog.TraceId));
         Assert.True(httpLog.ElapsedMilliseconds >= 0);
+        Assert.False(string.IsNullOrWhiteSpace(httpLog.Properties));
+        using (var httpPropsDoc = JsonDocument.Parse(httpLog.Properties!))
+        {
+            var props = httpPropsDoc.RootElement.GetProperty("Properties");
+            Assert.Equal("Products", props.GetProperty("ControllerName").GetString());
+            Assert.Equal("Browse", props.GetProperty("ActionName").GetString());
+            Assert.False(string.IsNullOrWhiteSpace(props.GetProperty("EndpointName").GetString()));
+            Assert.Equal("http", props.GetProperty("RequestScheme").GetString());
+            Assert.False(string.IsNullOrWhiteSpace(props.GetProperty("RequestHost").GetString()));
+            Assert.Contains("application/json", props.GetProperty("ContentType").GetString() ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        }
 
-        // Verify unhandled exception was logged ONCE (not duplicated!) with full stack trace & inner exception.
+        // Verify health endpoint request was downgraded to Debug with EndpointName.
+        var healthLog = allLogs.SingleOrDefault(l =>
+            l.CorrelationId == "corr-health-01" &&
+            l.StatusCode == 200 &&
+            l.ElapsedMilliseconds.HasValue);
+        Assert.NotNull(healthLog);
+        Assert.Equal("Debug", healthLog!.Level);
+
+        // Verify unhandled exception was logged ONCE (not duplicated!) with full stack trace, inner exception,
+        // endpoint metadata, userId, and inline secret redacted from the Exception column.
         var exceptionLogs = allLogs.Where(l =>
             l.CorrelationId == exceptionCorrelationId &&
             !string.IsNullOrWhiteSpace(l.Exception)).ToList();
@@ -248,10 +275,18 @@ public sealed class SerilogSqlServerIntegrationTests
         Assert.Equal("Error", singleExceptionLog.Level);
         Assert.Contains("Simulated unhandled catalog failure", singleExceptionLog.Exception);
         Assert.Contains("Root cause inner exception", singleExceptionLog.Exception);
+        Assert.DoesNotContain("SecretDbPassword987", singleExceptionLog.Exception);
+        Assert.Contains(SensitiveDataMasker.RedactedValue, singleExceptionLog.Exception);
         Assert.Equal("user-http-99", singleExceptionLog.UserId);
         Assert.Equal("GET", singleExceptionLog.RequestMethod);
         Assert.Equal("/api/catalog/products", singleExceptionLog.RequestPath);
         Assert.Equal(500, singleExceptionLog.StatusCode);
+        using (var exPropsDoc = JsonDocument.Parse(singleExceptionLog.Properties!))
+        {
+            var props = exPropsDoc.RootElement.GetProperty("Properties");
+            Assert.Equal("Products", props.GetProperty("ControllerName").GetString());
+            Assert.Equal("Browse", props.GetProperty("ActionName").GetString());
+        }
 
         // Verify startup log was flushed too.
         Assert.Contains(allLogs, l => (l.Message ?? string.Empty).Contains("NorthStar API host initialized", StringComparison.Ordinal));
@@ -338,7 +373,9 @@ public sealed class SerilogSqlServerIntegrationTests
         public Task<TResponse> Send<TResponse>(IRequest<TResponse> request, CancellationToken cancellationToken = default)
         {
             if (ShouldThrow)
-                throw new InvalidOperationException("Simulated unhandled catalog failure", new ArgumentException("Root cause inner exception"));
+                throw new InvalidOperationException(
+                    "Simulated unhandled catalog failure password=SecretDbPassword987",
+                    new ArgumentException("Root cause inner exception"));
 
             if (typeof(TResponse) == typeof(Result<PagedResult<ProductSummaryDto>>))
             {

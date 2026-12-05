@@ -264,6 +264,11 @@ public sealed class ReleaseReservationCommandHandler(
             _logger.LogInformation("Inventory reservation released. ReservationId={ReservationId}, OrderId={OrderId}",
                 result.Value.Id, result.Value.OrderId);
         }
+        else
+        {
+            _logger.LogWarning("Inventory reservation release failed. ReservationId={ReservationId}, ErrorCodes={ErrorCodes}",
+                request.ReservationId, string.Join(",", result.Errors.Select(e => e.Code)));
+        }
 
         return result;
     }
@@ -338,6 +343,11 @@ public sealed class FulfillReservationCommandHandler(
         {
             _logger.LogInformation("Inventory reservation fulfilled. ReservationId={ReservationId}, OrderId={OrderId}",
                 result.Value.Id, result.Value.OrderId);
+        }
+        else
+        {
+            _logger.LogWarning("Inventory reservation fulfillment failed. ReservationId={ReservationId}, ErrorCodes={ErrorCodes}",
+                request.ReservationId, string.Join(",", result.Errors.Select(e => e.Code)));
         }
 
         return result;

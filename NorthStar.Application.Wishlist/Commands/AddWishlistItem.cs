@@ -46,9 +46,16 @@ public sealed class AddWishlistItemHandler(IWishlistRepository repository, IWish
         if (wishlist is null)
             repository.Add(target);
         if (await unitOfWork.TrySaveChangesAsync(cancellationToken))
+        {
+            _logger.LogInformation("Wishlist item added. CustomerId={CustomerId}, WishlistId={WishlistId}, ProductId={ProductId}",
+                request.CustomerId, target.Id.Value, request.ProductId);
             return Result<WishlistMutationResult>.Success(new(target.Id.Value, request.ProductId));
+        }
 
         var alreadySaved = await repository.ContainsAsync(request.CustomerId, request.ProductId, cancellationToken);
-        return Result<WishlistMutationResult>.Failure(alreadySaved ? WishlistErrors.AlreadySaved : WishlistErrors.Concurrency);
+        var error = alreadySaved ? WishlistErrors.AlreadySaved : WishlistErrors.Concurrency;
+        _logger.LogWarning("Add wishlist item failed on save. CustomerId={CustomerId}, ProductId={ProductId}, ErrorCodes={ErrorCodes}",
+            request.CustomerId, request.ProductId, error.Code);
+        return Result<WishlistMutationResult>.Failure(error);
     }
 }

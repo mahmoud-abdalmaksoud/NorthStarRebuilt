@@ -59,7 +59,10 @@ public sealed record PaymentInitiationDto(
     string Provider,
     string PaymentIntentId,
     string? ClientSecret,
-    string Status);
+    string Status,
+    string? CheckoutUrl = null,
+    string? SessionId = null,
+    DateTime? ExpiresAtUtc = null);
 
 public sealed record PlaceOrderResultDto(
     OrderDetailsDto Order,

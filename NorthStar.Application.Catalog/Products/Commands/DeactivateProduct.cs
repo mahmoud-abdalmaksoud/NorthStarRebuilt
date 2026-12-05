@@ -39,6 +39,11 @@ public sealed class DeactivateProductHandler(
             _logger.LogInformation("Product deactivated. ProductId={ProductId}", request.ProductId);
             await publisher.Publish(new ProductDeactivatedIntegrationEvent(request.ProductId, DateTime.UtcNow), cancellationToken);
         }
+        else
+        {
+            _logger.LogWarning("Product deactivation failed. ProductId={ProductId}, ErrorCodes={ErrorCodes}",
+                request.ProductId, string.Join(",", result.Errors.Select(e => e.Code)));
+        }
 
         return result;
     }

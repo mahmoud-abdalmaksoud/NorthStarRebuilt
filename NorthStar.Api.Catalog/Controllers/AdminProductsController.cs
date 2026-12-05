@@ -13,6 +13,7 @@ namespace NorthStar.Api.Catalog.Controllers;
 
 [Route("api/catalog/admin/products")]
 [Authorize(Policy = AuthPolicies.Admin)]
+[ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class AdminProductsController(ISender sender) : CatalogController
 {
     public const string DetailRoute = "Catalog.Admin.ProductDetails";

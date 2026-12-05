@@ -13,11 +13,17 @@ namespace NorthStar.Api.Catalog.Controllers;
 public sealed class CatalogLookupsController(ISender sender) : CatalogController
 {
     [HttpGet("brands")]
+    [ResponseCache(
+        Location = ResponseCacheLocation.Any,
+        Duration = 300)]
     [ProducesResponseType<IReadOnlyList<BrandLookupDto>>(200)]
     public async Task<IActionResult> Brands(CancellationToken cancellationToken) =>
         Respond(await sender.Send(new ListBrands(), cancellationToken));
 
     [HttpGet("categories")]
+    [ResponseCache(
+        Location = ResponseCacheLocation.Any,
+        Duration = 300)]
     [ProducesResponseType<IReadOnlyList<CategoryLookupDto>>(200)]
     public async Task<IActionResult> Categories(CancellationToken cancellationToken) =>
         Respond(await sender.Send(new ListCategories(), cancellationToken));

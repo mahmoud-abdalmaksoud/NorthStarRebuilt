@@ -25,14 +25,16 @@ public sealed class ResetPasswordHandler(IAuthAccounts accounts, ILogger<ResetPa
 
     public async Task<Result<Unit>> Handle(ResetPasswordCommand request, CancellationToken cancellationToken)
     {
+        var maskedEmail = LogDataMasker.MaskEmail(request.Email);
         var result = await accounts.ResetPasswordAsync(request.Email.Trim(), request.Code, request.NewPassword, cancellationToken);
         if (result.IsSuccess)
         {
-            _logger.LogInformation("Password reset completed successfully.");
+            _logger.LogInformation("Password reset completed successfully. MaskedEmail={MaskedEmail}", maskedEmail);
         }
         else
         {
-            _logger.LogWarning("Password reset failed. ErrorCodes={ErrorCodes}",
+            _logger.LogWarning("Password reset failed. MaskedEmail={MaskedEmail}, ErrorCodes={ErrorCodes}",
+                maskedEmail,
                 string.Join(",", result.Errors.Select(e => e.Code)));
         }
 

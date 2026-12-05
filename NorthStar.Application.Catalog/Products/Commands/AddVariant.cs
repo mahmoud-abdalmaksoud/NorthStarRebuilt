@@ -1,5 +1,7 @@
 using FluentValidation;
 using MediatR;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using NorthStar.Application.Catalog.Common;
 using NorthStar.Domain.Products;
 using NorthStar.Domain.Products.ValueObjects;
@@ -21,11 +23,17 @@ public sealed class AddVariantValidator : ProductCommandValidator<AddVariant>
     }
 }
 
-public sealed class AddVariantHandler(ProductCommandExecutor executor, SkuAvailability skus)
+public sealed class AddVariantHandler(
+    ProductCommandExecutor executor,
+    SkuAvailability skus,
+    ILogger<AddVariantHandler>? logger = null)
     : IRequestHandler<AddVariant, Result<ProductMutationResult>>
 {
-    public Task<Result<ProductMutationResult>> Handle(AddVariant request, CancellationToken cancellationToken) =>
-        executor.ApplyAsync(request.ProductId, request.ExpectedVersion, async (product, token) =>
+    private readonly ILogger<AddVariantHandler> _logger = logger ?? NullLogger<AddVariantHandler>.Instance;
+
+    public async Task<Result<ProductMutationResult>> Handle(AddVariant request, CancellationToken cancellationToken)
+    {
+        var result = await executor.ApplyAsync(request.ProductId, request.ExpectedVersion, async (product, token) =>
         {
             var sku = ProductVariantSku.From(request.VariantSKU);
             var error = await skus.VariantAsync(product, sku, null, token);
@@ -37,4 +45,18 @@ public sealed class AddVariantHandler(ProductCommandExecutor executor, SkuAvaila
             product.AddVariant(variant);
             return CommandResult.Ok(variant.Id.Value);
         }, cancellationToken);
+
+        if (result.IsSuccess)
+        {
+            _logger.LogInformation("Product variant added. ProductId={ProductId}, ProductVariantId={ProductVariantId}, VariantSku={VariantSku}",
+                request.ProductId, result.Value.ResourceId, request.VariantSKU);
+        }
+        else
+        {
+            _logger.LogWarning("Add product variant failed. ProductId={ProductId}, VariantSku={VariantSku}, ErrorCodes={ErrorCodes}",
+                request.ProductId, request.VariantSKU, string.Join(",", result.Errors.Select(e => e.Code)));
+        }
+
+        return result;
+    }
 }
