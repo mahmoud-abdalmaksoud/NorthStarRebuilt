@@ -13,7 +13,7 @@ public sealed class AddProductReviewValidator : ProductCommandValidator<AddProdu
 {
     public AddProductReviewValidator()
     {
-        RuleFor(command => command.UserId).NotEmpty();
+        RuleFor(command => command.UserId).NotEmpty().MaximumLength(128);
         RuleFor(command => command.Rating).InclusiveBetween(1, 5);
         RuleFor(command => command.Comment).Must(comment => (comment?.Trim().Length ?? 0) <= ProductReviewComment.MaxLength);
     }

@@ -24,10 +24,8 @@ public static class DependencyInjection
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         services.AddMediatR(configuration =>
-        {
-            configuration.RegisterServicesFromAssemblyContaining<PlaceOrderCommand>();
-            configuration.AddOpenBehavior(typeof(ValidationBehavior<,>));
-        });
+            configuration.RegisterServicesFromAssemblyContaining<PlaceOrderCommand>());
+        services.AddApplicationValidationBehavior();
         services.AddValidatorsFromAssemblyContaining<PlaceOrderCommandValidator>();
         services.AddScoped<OrdersCommandExecutor>();
         services.AddScoped<CheckoutPricingService>();

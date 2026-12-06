@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
+using NorthStar.Api.Common;
 
 namespace NorthStarRebuilt.HealthChecks;
 
@@ -14,6 +15,7 @@ internal static class DependencyInjection
     {
         ArgumentNullException.ThrowIfNull(services);
 
+        services.AddSingleton<DatabaseHealthCheckCache>();
         services.AddHealthChecks()
             .AddCheck<DatabaseHealthCheck>(
                 name: DatabaseCheckName,
@@ -38,7 +40,7 @@ internal static class DependencyInjection
                 [HealthStatus.Unhealthy] = StatusCodes.Status503ServiceUnavailable
             },
             ResponseWriter = HealthCheckResponseWriter.WriteResponseAsync
-        }).AllowAnonymous();
+        }).AllowAnonymous().RequireRateLimiting(AuthPolicies.HealthProbeRateLimit);
 
         return endpoints;
     }

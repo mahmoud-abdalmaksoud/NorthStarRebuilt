@@ -1,4 +1,5 @@
 using System.Buffers.Text;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using MediatR;
@@ -14,8 +15,7 @@ internal sealed class IdentityAccounts(AuthDbContext database, UserManager<Ident
     RoleManager<IdentityRole> roles, SignInManager<IdentityUser> signIn) : IAuthAccounts
 {
     private static readonly IdentityUser UnknownUser = new();
-    private static readonly string DummyPasswordHash = new PasswordHasher<IdentityUser>()
-        .HashPassword(UnknownUser, Guid.NewGuid().ToString("N"));
+    private static readonly ConditionalWeakTable<IPasswordHasher<IdentityUser>, string> DummyHashes = new();
 
     public async Task<Result<AuthUser>> RegisterAsync(string email, string password, CancellationToken cancellationToken)
     {
@@ -94,6 +94,9 @@ internal sealed class IdentityAccounts(AuthDbContext database, UserManager<Ident
         if (user is null) return null;
         var profile = await ToAuthUserAsync(user, cancellationToken);
         if (requiredSecurityStamp is null) return profile;
+
+        if (user.TwoFactorEnabled || await users.IsLockedOutAsync(user) || !await signIn.CanSignInAsync(user))
+            return null;
 
         // Check after loading roles so a concurrent privilege grant cannot benefit an older refresh session.
         var currentStamp = await database.Users.Where(entity => entity.Id == userId)
@@ -179,6 +182,19 @@ internal sealed class IdentityAccounts(AuthDbContext database, UserManager<Ident
         }
     }
 
+    public async Task<Result<Unit>> RevokeAllSessionsAsync(string userId, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var user = await users.FindByIdAsync(userId);
+        if (user is null) return Result<Unit>.Failure(AuthErrors.UserNotFound);
+
+        cancellationToken.ThrowIfCancellationRequested();
+        var result = await users.UpdateSecurityStampAsync(user);
+        return result.Succeeded
+            ? Result<Unit>.Success(Unit.Value)
+            : Result<Unit>.Failure(AuthErrors.Concurrency);
+    }
+
     private async Task<AuthUser> ToAuthUserAsync(IdentityUser user, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -186,7 +202,13 @@ internal sealed class IdentityAccounts(AuthDbContext database, UserManager<Ident
         return new AuthUser(user.Id, user.Email ?? string.Empty, assigned.Order(StringComparer.Ordinal).ToArray());
     }
 
-    private void VerifyDummyPassword(string password) => users.PasswordHasher.VerifyHashedPassword(UnknownUser, DummyPasswordHash, password);
+    private void VerifyDummyPassword(string password)
+    {
+        var dummyHash = DummyHashes.GetValue(
+            users.PasswordHasher,
+            static hasher => hasher.HashPassword(UnknownUser, Guid.NewGuid().ToString("N")));
+        users.PasswordHasher.VerifyHashedPassword(UnknownUser, dummyHash, password);
+    }
 
     private static Result<Unit> PasswordResult(IdentityResult result, Error invalidProof)
     {

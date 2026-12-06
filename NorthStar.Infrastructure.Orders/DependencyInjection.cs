@@ -39,10 +39,12 @@ public static class DependencyInjection
         services.TryAddSingleton<IPaymentGateway, SimulatedPaymentGateway>();
         services.AddSingleton<OrdersOutboxProcessor>();
         services.AddHostedService<OrdersOutboxBackgroundService>();
+        services.AddHostedService<CheckoutIdempotencyCleanupService>();
         return services;
     }
 
     internal static void ConfigureSqlServer(SqlServerDbContextOptionsBuilder options) =>
         options.MigrationsAssembly(typeof(DependencyInjection).Assembly.GetName().Name)
-            .MigrationsHistoryTable("__OrdersMigrationsHistory", "dbo");
+            .MigrationsHistoryTable("__OrdersMigrationsHistory", "dbo")
+            .CommandTimeout(30);
 }

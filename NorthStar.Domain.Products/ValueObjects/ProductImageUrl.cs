@@ -1,3 +1,6 @@
+using System.Net;
+using System.Net.Sockets;
+
 namespace NorthStar.Domain.Products.ValueObjects;
 
 public readonly record struct ProductImageUrl
@@ -15,12 +18,59 @@ public readonly record struct ProductImageUrl
 
         if (normalized.Length > MaxLength ||
             !Uri.TryCreate(normalized, UriKind.Absolute, out var uri) ||
-            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) ||
+            IsForbiddenInternalHost(uri))
         {
-            throw new ArgumentException("A product image URL must be an absolute HTTP or HTTPS URL of at most 2048 characters.", nameof(value));
+            throw new ArgumentException("A product image URL must be an absolute public HTTP or HTTPS URL of at most 2048 characters.", nameof(value));
         }
 
         return new ProductImageUrl(normalized);
+    }
+
+    private static bool IsForbiddenInternalHost(Uri uri)
+    {
+        if (uri.IsLoopback)
+            return true;
+
+        var host = uri.IdnHost;
+        if (string.IsNullOrWhiteSpace(host) ||
+            string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase) ||
+            host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase) ||
+            host.EndsWith(".internal", StringComparison.OrdinalIgnoreCase))
+        {
+            return true;
+        }
+
+        if (IPAddress.TryParse(host, out var ip))
+        {
+            if (ip.IsIPv4MappedToIPv6)
+                ip = ip.MapToIPv4();
+
+            if (IPAddress.IsLoopback(ip) || ip.Equals(IPAddress.Any) || ip.Equals(IPAddress.IPv6Any))
+                return true;
+
+            if (ip.AddressFamily == AddressFamily.InterNetwork)
+            {
+                var bytes = ip.GetAddressBytes();
+                return bytes[0] == 10 ||
+                       bytes[0] == 127 ||
+                       bytes[0] == 0 ||
+                       (bytes[0] == 169 && bytes[1] == 254) || // Link-local / cloud metadata 169.254.169.254
+                       (bytes[0] == 172 && bytes[1] is >= 16 and <= 31) ||
+                       (bytes[0] == 192 && bytes[1] == 168) ||
+                       (bytes[0] == 100 && bytes[1] is >= 64 and <= 127); // CGNAT
+            }
+
+            if (ip.AddressFamily == AddressFamily.InterNetworkV6)
+            {
+                var bytes = ip.GetAddressBytes();
+                return ip.IsIPv6LinkLocal ||
+                       ip.IsIPv6SiteLocal ||
+                       (bytes[0] & 0xFE) == 0xFC; // fc00::/7 Unique Local Address
+            }
+        }
+
+        return false;
     }
 
     public override string ToString() => Value;

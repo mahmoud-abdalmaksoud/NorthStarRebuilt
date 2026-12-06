@@ -35,6 +35,7 @@ using NorthStarRebuilt.Http;
 using NorthStarRebuilt.Logging;
 using NorthStarRebuilt.Logging.Middleware;
 using NorthStarRebuilt.Logging.Persistence;
+using NorthStarRebuilt.Security;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Serilog;
@@ -72,6 +73,7 @@ public class Program
 
             var command = commands.SingleOrDefault();
             var builder = WebApplication.CreateBuilder(command is null ? args : args.Where(arg => arg != command).ToArray());
+            builder.WebHost.ConfigureKestrelSecurity(builder.Configuration);
             var connectionString = builder.Configuration.GetConnectionString("Catalog");
 
             builder.Services.AddApplicationLogging(builder.Configuration, builder.Environment, connectionString);
@@ -89,9 +91,10 @@ public class Program
             builder.Services.AddCartInfrastructure(connectionString);
             builder.Services.AddWishlistInfrastructure(connectionString);
             builder.Services.AddInventoryInfrastructure(connectionString);
+            var stripeOptions = builder.Configuration.GetSection(StripeOptions.SectionName).Get<StripeOptions>();
             builder.Services.AddPaymentsInfrastructure(
                 connectionString,
-                builder.Configuration.GetSection(StripeOptions.SectionName).Get<StripeOptions>());
+                stripeOptions);
             if (paymentsOptions.IsStripeEnabled)
             {
                 builder.Services.AddScoped<NorthStar.Application.Orders.Abstractions.IPaymentGateway, PaymentsModuleOrderGatewayAdapter>();
@@ -102,9 +105,17 @@ public class Program
                 builder.Environment.IsDevelopment());
             builder.Services.AddApiHealthChecks();
             builder.Services.AddApiAuthentication(builder.Configuration);
+            builder.Services.AddApiSecurity(builder.Configuration, builder.Environment);
             builder.Services.AddResponseCaching();
-            builder.Services.AddControllers().AddCatalogApi().AddAuthApi().AddCartApi().AddWishlistApi().AddInventoryApi().AddOrdersApi().AddPaymentsApi().ConfigureApiBehaviorOptions(options =>
-                options.InvalidModelStateResponseFactory = ApiHttpErrors.FromModelState);
+            var jsonMaxDepth = Math.Clamp(
+                builder.Configuration.GetValue("Security:RequestLimits:JsonMaxDepth", 32),
+                8,
+                64);
+            builder.Services.AddControllers()
+                .AddJsonOptions(options => options.JsonSerializerOptions.MaxDepth = jsonMaxDepth)
+                .AddCatalogApi().AddAuthApi().AddCartApi().AddWishlistApi().AddInventoryApi().AddOrdersApi().AddPaymentsApi()
+                .ConfigureApiBehaviorOptions(options =>
+                    options.InvalidModelStateResponseFactory = ApiHttpErrors.FromModelState);
             builder.Services.AddProblemDetails(options =>
                 options.CustomizeProblemDetails = context => ApiHttpErrors.Enrich(context.HttpContext, context.ProblemDetails));
             builder.Services.AddExceptionHandler<ApiExceptionHandler>();
@@ -206,12 +217,17 @@ public class Program
             }
 
             var requestLogger = app.Services.GetRequiredService<Serilog.ILogger>();
+            var httpsOptions = builder.Configuration.GetSection($"{SecurityOptions.SectionName}:Https").Get<HttpsSecurityOptions>()
+                ?? new HttpsSecurityOptions();
+
+            app.UseForwardedHeaders();
             app.UseMiddleware<CorrelationIdMiddleware>();
             app.UseSerilogRequestLogging(options =>
             {
                 options.Logger = requestLogger;
                 SerilogSetup.ConfigureRequestLogging(options);
             });
+            app.UseMiddleware<SecurityHeadersMiddleware>();
             app.UseExceptionHandler(new ExceptionHandlerOptions
             {
                 SuppressDiagnosticsCallback = _ => true
@@ -222,36 +238,49 @@ public class Program
                 await http.Response.WriteAsJsonAsync(ApiHttpErrors.Create(http, http.Response.StatusCode),
                     options: null, contentType: "application/problem+json", cancellationToken: http.RequestAborted);
             });
+            if (!app.Environment.IsDevelopment())
+            {
+                if (httpsOptions.EnableHsts)
+                    app.UseHsts();
+                if (httpsOptions.EnableHttpsRedirection)
+                    app.UseHttpsRedirection();
+            }
             if (app.Environment.IsDevelopment())
             {
-                app.MapOpenApi();
+                app.MapOpenApi().AllowAnonymous();
                 app.UseSwaggerUI(options => options.SwaggerEndpoint("/openapi/v1.json", "NorthStar API v1"));
             }
 
             app.UseRouting();
-            app.UseCors();
+            app.UseCors(AuthPolicies.SpaClient);
             app.UseAuthentication();
             app.UseMiddleware<UserContextLoggingMiddleware>();
             app.UseAuthorization();
             app.UseRateLimiter();
+            app.UseRequestTimeouts();
             app.UseResponseCachingWithObservability();
             if (app.Environment.IsDevelopment())
             {
-                app.MapGet("/", () => Results.Redirect("/swagger/index.html"));
+                app.MapGet("/", () => Results.Redirect("/swagger/index.html")).AllowAnonymous();
             }
             else
             {
-                app.MapGet("/", () => "Hello World!");
+                app.MapGet("/", () => "Hello World!").AllowAnonymous();
             }
-            app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false });
+            app.MapHealthChecks("/health/live", new HealthCheckOptions { Predicate = _ => false })
+                .AllowAnonymous()
+                .RequireRateLimiting(AuthPolicies.HealthProbeRateLimit);
             app.MapHealthChecks("/health/ready", new HealthCheckOptions
             {
                 Predicate = registration => registration.Tags.Contains("ready")
-            });
+            })
+                .AllowAnonymous()
+                .RequireRateLimiting(AuthPolicies.HealthProbeRateLimit);
             app.MapApiHealthChecks();
             app.MapControllers();
 
             var startupLogger = app.Services.GetRequiredService<ILogger<Program>>();
+            app.ValidateProductionSecurityStartup(builder.Configuration, paymentsOptions, stripeOptions, connectionString, startupLogger);
             startupLogger.LogInformation(
                 "NorthStar API host initialized in {Environment} environment.",
                 app.Environment.EnvironmentName);

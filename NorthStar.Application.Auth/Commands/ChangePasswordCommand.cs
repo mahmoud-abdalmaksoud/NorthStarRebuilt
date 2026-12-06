@@ -13,7 +13,7 @@ public sealed class ChangePasswordValidator : AbstractValidator<ChangePasswordCo
     public ChangePasswordValidator()
     {
         RuleFor(command => command.UserId).UserId();
-        RuleFor(command => command.CurrentPassword).NotEmpty();
+        RuleFor(command => command.CurrentPassword).NotEmpty().MaximumLength(128);
         RuleFor(command => command.NewPassword).NewPassword();
     }
 }

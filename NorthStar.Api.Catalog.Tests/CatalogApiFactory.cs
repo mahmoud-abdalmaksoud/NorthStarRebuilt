@@ -37,7 +37,8 @@ internal sealed class CatalogApiFactory(
             new Dictionary<string, string?>
             {
                 ["ConnectionStrings:Catalog"] = connectionString,
-                [HostDefaults.EnvironmentKey] = environment
+                [HostDefaults.EnvironmentKey] = environment,
+                ["Payments:Provider"] = "Simulated"
             }));
         return base.CreateHost(builder);
     }
@@ -51,7 +52,8 @@ internal sealed class CatalogApiFactory(
                 ["Jwt:Issuer"] = JwtIssuer,
                 ["Jwt:Audience"] = JwtAudience,
                 ["Jwt:SecretKey"] = JwtSecretKey,
-                ["Jwt:AccessTokenExpirationMinutes"] = "15"
+                ["Jwt:AccessTokenExpirationMinutes"] = "15",
+                ["Payments:Provider"] = "Simulated"
             }));
         if (sender is not null)
             builder.ConfigureServices(services =>

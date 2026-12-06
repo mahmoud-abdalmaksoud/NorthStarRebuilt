@@ -52,11 +52,29 @@ public static class DependencyInjection
 
         services.TryAddSingleton(effectiveStripe);
         services.TryAddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
-        services.TryAddSingleton<IPaymentGateway>(sp => new StripePaymentGateway(
-            sp.GetRequiredService<StripeOptions>(),
-            sp.GetRequiredService<TimeProvider>(),
-            stripeClient: null,
-            sp.GetService<ILogger<StripePaymentGateway>>()));
+        services.AddHttpClient("NorthStar.Stripe", client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(20);
+        });
+        services.TryAddSingleton<IPaymentGateway>(sp =>
+        {
+            var opts = sp.GetRequiredService<StripeOptions>();
+            global::Stripe.IStripeClient? stripeClient = null;
+            if (opts.HasApiKey)
+            {
+                var httpFactory = sp.GetService<IHttpClientFactory>();
+                var stripeHttpClient = httpFactory is not null
+                    ? new global::Stripe.SystemNetHttpClient(httpFactory.CreateClient("NorthStar.Stripe"))
+                    : null;
+                stripeClient = new global::Stripe.StripeClient(opts.ApiKey!, httpClient: stripeHttpClient);
+            }
+
+            return new StripePaymentGateway(
+                opts,
+                sp.GetRequiredService<TimeProvider>(),
+                stripeClient,
+                sp.GetService<ILogger<StripePaymentGateway>>());
+        });
 
         services.AddSingleton<PaymentsOutboxProcessor>();
         services.AddSingleton<IPaymentsOutboxTrigger>(sp => sp.GetRequiredService<PaymentsOutboxProcessor>());
@@ -66,5 +84,6 @@ public static class DependencyInjection
 
     internal static void ConfigureSqlServer(SqlServerDbContextOptionsBuilder options) =>
         options.MigrationsAssembly(typeof(DependencyInjection).Assembly.GetName().Name)
-            .MigrationsHistoryTable("__PaymentsMigrationsHistory", "dbo");
+            .MigrationsHistoryTable("__PaymentsMigrationsHistory", "dbo")
+            .CommandTimeout(30);
 }

@@ -48,7 +48,8 @@ public enum PaymentsUniqueConstraintKind
 {
     Unknown = 0,
     ExternalSessionId = 1,
-    ProcessedWebhookEvent = 2
+    ProcessedWebhookEvent = 2,
+    ActiveOrderPayment = 3
 }
 
 public sealed class PaymentsConcurrencyConflictException(string message, Exception? inner = null)

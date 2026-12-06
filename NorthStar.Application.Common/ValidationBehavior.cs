@@ -1,5 +1,7 @@
 using FluentValidation;
 using MediatR;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -8,6 +10,20 @@ namespace NorthStar.Application.Common;
 public interface IValidatedRequest
 {
     string ValidationErrorCode { get; }
+}
+
+public static class ApplicationValidationExtensions
+{
+    /// <summary>
+    /// Registers <see cref="ValidationBehavior{TRequest, TResponse}"/> once across all modular monolith contexts
+    /// so MediatR executes FluentValidation validators a single time per request regardless of how many modules are loaded.
+    /// </summary>
+    public static IServiceCollection AddApplicationValidationBehavior(this IServiceCollection services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        services.TryAddEnumerable(ServiceDescriptor.Transient(typeof(IPipelineBehavior<,>), typeof(ValidationBehavior<,>)));
+        return services;
+    }
 }
 
 public sealed class ValidationBehavior<TRequest, TResponse>(

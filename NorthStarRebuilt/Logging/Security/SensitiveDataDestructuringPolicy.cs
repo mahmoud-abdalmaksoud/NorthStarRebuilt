@@ -91,7 +91,7 @@ public sealed class SensitiveDataDestructuringPolicy : IDestructuringPolicy
         int depth)
     {
         if (value is null) return new ScalarValue(null);
-        if (depth > MaxDepth) return new ScalarValue(value.ToString());
+        if (depth > MaxDepth) return new ScalarValue(SensitiveDataMasker.ScrubText(value.ToString()));
 
         if (value is string text)
             return new ScalarValue(SensitiveDataMasker.ScrubText(text));

@@ -2,6 +2,7 @@ using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using NorthStar.Api.Common;
 using NorthStar.Api.Inventory.Contracts;
 using NorthStar.Application.Inventory.Commands;
@@ -16,6 +17,7 @@ public sealed class InventoryController(ISender sender) : InventoryControllerBas
 {
     [HttpGet("{productId:guid}/availability")]
     [AllowAnonymous]
+    [EnableRateLimiting(AuthPolicies.CatalogSearchRateLimit)]
     [ProducesResponseType<ProductAvailabilityDto>(StatusCodes.Status200OK)]
     public async Task<IActionResult> GetAvailability(Guid productId, CancellationToken cancellationToken) =>
         Respond(await sender.Send(new GetAvailableStock(productId), cancellationToken));

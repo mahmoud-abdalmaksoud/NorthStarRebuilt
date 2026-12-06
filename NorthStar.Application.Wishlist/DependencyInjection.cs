@@ -19,10 +19,8 @@ public static class DependencyInjection
         services.TryAddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         services.AddSingleton(new WishlistOptions(maxItems));
         services.AddMediatR(configuration =>
-        {
-            configuration.RegisterServicesFromAssemblyContaining<AddWishlistItem>();
-            configuration.AddOpenBehavior(typeof(ValidationBehavior<,>));
-        });
+            configuration.RegisterServicesFromAssemblyContaining<AddWishlistItem>());
+        services.AddApplicationValidationBehavior();
         services.AddValidatorsFromAssemblyContaining<AddWishlistItemValidator>();
         return services;
     }

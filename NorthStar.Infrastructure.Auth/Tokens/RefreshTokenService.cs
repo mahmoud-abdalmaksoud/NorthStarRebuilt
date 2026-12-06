@@ -61,7 +61,9 @@ internal sealed class RefreshTokenService(
         if (token is null) return null;
 
         var wasAlreadyRotated = token.RotatedAt is not null;
-        var securityStamp = !wasAlreadyRotated ? await ReadCurrentSecurityStampAsync(family, cancellationToken) : null;
+        var (securityStamp, revocationReason) = wasAlreadyRotated
+            ? (null, "TokenReuseDetected")
+            : await ValidateActiveUserForRotationAsync(family, now, cancellationToken);
         if (securityStamp is null)
         {
             await RevokeFamilyAsync(family.Id, now, cancellationToken);
@@ -70,7 +72,7 @@ internal sealed class RefreshTokenService(
                 "Refresh token family revoked during rotation. FamilyId={FamilyId}, SubjectId={SubjectId}, Reason={Reason}",
                 family.Id,
                 family.UserId,
-                wasAlreadyRotated ? "TokenReuseDetected" : "SecurityStampMismatch");
+                revocationReason);
             return null;
         }
 
@@ -94,6 +96,11 @@ internal sealed class RefreshTokenService(
             .ExecuteUpdateAsync(setters => setters.SetProperty(entity => entity.RevokedAt, timeProvider.GetUtcNow()), cancellationToken);
     }
 
+    public Task RevokeAllForUserAsync(string userId, CancellationToken cancellationToken) =>
+        database.RefreshTokenFamilies
+            .Where(family => family.UserId == userId && family.RevokedAt == null)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(entity => entity.RevokedAt, timeProvider.GetUtcNow()), cancellationToken);
+
     private Task<Guid?> FindFamilyIdAsync(byte[] hash, CancellationToken cancellationToken) =>
         database.RefreshTokens.Where(token => token.Hash.SequenceEqual(hash))
             .Select(token => (Guid?)token.FamilyId).SingleOrDefaultAsync(cancellationToken);
@@ -109,12 +116,24 @@ internal sealed class RefreshTokenService(
     private Task<string?> ReadSecurityStampAsync(string userId, CancellationToken cancellationToken) =>
         database.Users.Where(user => user.Id == userId).Select(user => user.SecurityStamp).SingleOrDefaultAsync(cancellationToken);
 
-    private async Task<string?> ReadCurrentSecurityStampAsync(RefreshTokenFamily family, CancellationToken cancellationToken)
+    private async Task<(string? SecurityStamp, string Reason)> ValidateActiveUserForRotationAsync(
+        RefreshTokenFamily family, DateTimeOffset now, CancellationToken cancellationToken)
     {
-        var stamp = await ReadSecurityStampAsync(family.UserId, cancellationToken);
-        return !string.IsNullOrEmpty(stamp) && CryptographicOperations.FixedTimeEquals(family.SecurityStampHash, RefreshTokenSecret.Hash(stamp))
-            ? stamp
-            : null;
+        var userState = await database.Users
+            .Where(user => user.Id == family.UserId)
+            .Select(user => new { user.SecurityStamp, user.LockoutEnabled, user.LockoutEnd, user.TwoFactorEnabled })
+            .SingleOrDefaultAsync(cancellationToken);
+
+        if (userState is null)
+            return (null, "UserNotFound");
+
+        if (userState.TwoFactorEnabled || (userState.LockoutEnabled && userState.LockoutEnd.HasValue && userState.LockoutEnd.Value > now))
+            return (null, "AccountLockedOut");
+
+        return !string.IsNullOrEmpty(userState.SecurityStamp) &&
+               CryptographicOperations.FixedTimeEquals(family.SecurityStampHash, RefreshTokenSecret.Hash(userState.SecurityStamp))
+            ? (userState.SecurityStamp, string.Empty)
+            : (null, "SecurityStampMismatch");
     }
 
     private Task RevokeFamilyAsync(Guid familyId, DateTimeOffset now, CancellationToken cancellationToken) =>

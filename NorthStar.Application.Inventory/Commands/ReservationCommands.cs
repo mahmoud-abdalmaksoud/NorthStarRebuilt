@@ -30,7 +30,9 @@ public sealed class ReserveStockCommandValidator : AbstractValidator<ReserveStoc
             .Must(ttl => ttl!.Value > TimeSpan.Zero && ttl.Value <= TimeSpan.FromHours(24))
             .When(c => c.TimeToLive.HasValue)
             .WithMessage("Reservation TTL must be greater than zero and at most 24 hours.");
-        RuleFor(c => c.Items).NotEmpty().WithMessage("At least one item is required to reserve stock.");
+        RuleFor(c => c.Items)
+            .NotEmpty().WithMessage("At least one item is required to reserve stock.")
+            .Must(lines => lines is null || lines.Count <= 100).WithMessage("A single reservation cannot exceed 100 line items.");
         RuleForEach(c => c.Items).ChildRules(line =>
         {
             line.RuleFor(l => l.ProductId).NotEmpty();

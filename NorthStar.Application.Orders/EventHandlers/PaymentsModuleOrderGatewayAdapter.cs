@@ -49,8 +49,12 @@ public sealed class PaymentsModuleOrderGatewayAdapter(IPaymentsService paymentsS
 
     public Task<Result<bool>> CancelPaymentIntentAsync(
         string paymentIntentId, CancellationToken cancellationToken) =>
+        CancelPaymentIntentAsync(Guid.Empty, paymentIntentId, cancellationToken);
+
+    public Task<Result<bool>> CancelPaymentIntentAsync(
+        Guid orderId, string paymentIntentId, CancellationToken cancellationToken) =>
         paymentsService.CancelOrderPaymentAsync(
-            Guid.Empty,
+            orderId,
             paymentIntentId,
             "Order cancelled or inventory reservation expired.",
             cancellationToken);

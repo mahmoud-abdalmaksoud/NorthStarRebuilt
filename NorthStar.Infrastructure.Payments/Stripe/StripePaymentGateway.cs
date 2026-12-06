@@ -354,6 +354,9 @@ public sealed class StripePaymentGateway(
         var (paymentId, orderId) = ExtractIdentifiers(charge.Metadata, null);
         var (amount, currencyCode) = ConvertMinorUnits(charge.AmountRefunded, charge.Currency);
         var refundId = charge.Refunds?.Data?.FirstOrDefault()?.Id ?? charge.Id;
+        bool? isFullRefund = charge.Amount > 0
+            ? charge.Refunded && charge.AmountRefunded >= charge.Amount
+            : (charge.Refunded ? true : null);
 
         return Result<VerifiedWebhookEvent>.Success(new VerifiedWebhookEvent(
             ProviderName,
@@ -370,7 +373,8 @@ public sealed class StripePaymentGateway(
             Currency: currencyCode,
             FailureCode: null,
             FailureReason: "Refund confirmed by Stripe.",
-            OccurredAtUtc: occurredAt));
+            OccurredAtUtc: occurredAt,
+            IsFullRefund: isFullRefund));
     }
 
     public static DateTime ComputeValidExpiresAt(

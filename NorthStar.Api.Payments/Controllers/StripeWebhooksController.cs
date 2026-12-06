@@ -3,6 +3,7 @@ using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using NorthStar.Api.Common;
 using NorthStar.Application.Payments.Commands;
 
@@ -26,6 +27,7 @@ public sealed class StripeWebhooksController(ISender sender) : ControllerBase
     private const int MaxPayloadBytes = 256 * 1024;
 
     [HttpPost]
+    [EnableRateLimiting(AuthPolicies.WebhookRateLimit)]
     [RequestSizeLimit(MaxPayloadBytes)]
     [ProducesResponseType<StripeWebhookResultDto>(StatusCodes.Status200OK)]
     public async Task<IActionResult> Receive(CancellationToken cancellationToken)

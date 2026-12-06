@@ -122,13 +122,31 @@ internal sealed class InitiateCheckoutPaymentCoordinator(
         }, cancellationToken);
 
         if (!createResult.IsSuccess)
+        {
+            // A concurrent request won the unique active-payment index for this order; reuse its session idempotently.
+            if (createResult.Errors.Any(e => e.Code == PaymentsErrors.ActivePaymentAlreadyExists.Code))
+            {
+                var concurrent = await paymentReadRepository.GetLatestByOrderIdAsync(snapshot.OrderId, cancellationToken);
+                if (concurrent is not null && concurrent.IsSessionActive(timeProvider.GetUtcNow().UtcDateTime))
+                {
+                    logger.LogInformation(
+                        "Resolved concurrent checkout initiation by reusing winning active session for order {OrderId}. PaymentId={PaymentId}, SessionId={SessionId}",
+                        snapshot.OrderId, concurrent.Id.Value, concurrent.ExternalSessionId);
+                    return Result<InitiatedCheckoutPaymentDto>.Success(ToDto(concurrent));
+                }
+
+                return Result<InitiatedCheckoutPaymentDto>.Failure(PaymentsErrors.ConcurrentModification);
+            }
+
             return Result<InitiatedCheckoutPaymentDto>.Failure(createResult.Errors);
+        }
 
         // Step 2: Create Stripe Checkout Session OUTSIDE any DB transaction with deterministic idempotency key.
+        // Anchor to OrderId + callerIdempotencyKey (when provided) so retries cannot create duplicate Stripe sessions.
         var lineItems = CheckoutLineItemBuilder.Build(snapshot);
         var providerIdempotencyKey = string.IsNullOrWhiteSpace(callerIdempotencyKey)
-            ? $"checkout-session-{paymentId.Value:N}"
-            : $"checkout-session-{paymentId.Value:N}-{callerIdempotencyKey.Trim()}";
+            ? $"checkout-session-{snapshot.OrderId:N}-{paymentId.Value:N}"
+            : $"checkout-session-{snapshot.OrderId:N}-{callerIdempotencyKey.Trim()}";
         if (providerIdempotencyKey.Length > 255)
             providerIdempotencyKey = providerIdempotencyKey[..255];
 

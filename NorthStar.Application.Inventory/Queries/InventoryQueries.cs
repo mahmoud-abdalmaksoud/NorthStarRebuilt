@@ -12,7 +12,7 @@ public sealed class GetWarehousesValidator : AbstractValidator<GetWarehouses>
 {
     public GetWarehousesValidator()
     {
-        RuleFor(q => q.Search.Page).GreaterThanOrEqualTo(1);
+        RuleFor(q => q.Search.Page).InclusiveBetween(1, int.MaxValue / 100);
         RuleFor(q => q.Search.PageSize).InclusiveBetween(1, 100);
     }
 }
@@ -51,7 +51,7 @@ public sealed class GetInventoryItemsValidator : AbstractValidator<GetInventoryI
 {
     public GetInventoryItemsValidator()
     {
-        RuleFor(q => q.Search.Page).GreaterThanOrEqualTo(1);
+        RuleFor(q => q.Search.Page).InclusiveBetween(1, int.MaxValue / 100);
         RuleFor(q => q.Search.PageSize).InclusiveBetween(1, 100);
         RuleFor(q => q.Search.ProductId).NotEqual(Guid.Empty);
         RuleFor(q => q.Search.ProductVariantId).NotEqual(Guid.Empty);
@@ -94,7 +94,7 @@ public sealed class GetInventoryByWarehouseValidator : AbstractValidator<GetInve
     public GetInventoryByWarehouseValidator()
     {
         RuleFor(q => q.WarehouseId).NotEmpty();
-        RuleFor(q => q.Page).GreaterThanOrEqualTo(1);
+        RuleFor(q => q.Page).InclusiveBetween(1, int.MaxValue / 100);
         RuleFor(q => q.PageSize).InclusiveBetween(1, 100);
     }
 }
@@ -135,7 +135,7 @@ public sealed class GetStockMovementsValidator : AbstractValidator<GetStockMovem
 {
     public GetStockMovementsValidator()
     {
-        RuleFor(q => q.Search.Page).GreaterThanOrEqualTo(1);
+        RuleFor(q => q.Search.Page).InclusiveBetween(1, int.MaxValue / 100);
         RuleFor(q => q.Search.PageSize).InclusiveBetween(1, 100);
         RuleFor(q => q.Search.ProductId).NotEqual(Guid.Empty);
         RuleFor(q => q.Search.ProductVariantId).NotEqual(Guid.Empty);
@@ -161,7 +161,7 @@ public sealed class GetLowStockItemsValidator : AbstractValidator<GetLowStockIte
 {
     public GetLowStockItemsValidator()
     {
-        RuleFor(q => q.Search.Page).GreaterThanOrEqualTo(1);
+        RuleFor(q => q.Search.Page).InclusiveBetween(1, int.MaxValue / 100);
         RuleFor(q => q.Search.PageSize).InclusiveBetween(1, 100);
         RuleFor(q => q.Search.WarehouseId).NotEqual(Guid.Empty);
     }
@@ -181,7 +181,7 @@ public sealed class GetOutOfStockItemsValidator : AbstractValidator<GetOutOfStoc
 {
     public GetOutOfStockItemsValidator()
     {
-        RuleFor(q => q.Search.Page).GreaterThanOrEqualTo(1);
+        RuleFor(q => q.Search.Page).InclusiveBetween(1, int.MaxValue / 100);
         RuleFor(q => q.Search.PageSize).InclusiveBetween(1, 100);
         RuleFor(q => q.Search.WarehouseId).NotEqual(Guid.Empty);
     }
@@ -235,7 +235,7 @@ public sealed class GetActiveReservationsValidator : AbstractValidator<GetActive
 {
     public GetActiveReservationsValidator()
     {
-        RuleFor(q => q.Search.Page).GreaterThanOrEqualTo(1);
+        RuleFor(q => q.Search.Page).InclusiveBetween(1, int.MaxValue / 100);
         RuleFor(q => q.Search.PageSize).InclusiveBetween(1, 100);
         RuleFor(q => q.Search.OrderId).NotEqual(Guid.Empty);
         RuleFor(q => q.Search.WarehouseId).NotEqual(Guid.Empty);

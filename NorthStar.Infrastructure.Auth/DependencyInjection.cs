@@ -18,8 +18,14 @@ public static class DependencyInjection
 
         services.AddDbContext<AuthDbContext>(options => ConfigureDatabase(options, connectionString));
         services.AddAuthentication();
-        services.AddDataProtection().SetApplicationName("NorthStar.Auth");
+        var dataProtection = services.AddDataProtection()
+            .SetApplicationName("NorthStar.Auth")
+            .SetDefaultKeyLifetime(TimeSpan.FromDays(Math.Clamp(configuration.GetValue("DataProtection:KeyLifetimeDays", 90), 7, 365)));
+        var keyDirectory = configuration["DataProtection:KeyDirectory"];
+        if (!string.IsNullOrWhiteSpace(keyDirectory))
+            dataProtection.PersistKeysToFileSystem(new DirectoryInfo(keyDirectory.Trim()));
         services.Configure<DataProtectionTokenProviderOptions>(options => options.TokenLifespan = TimeSpan.FromHours(1));
+        services.Configure<PasswordHasherOptions>(options => options.IterationCount = 210_000);
         services.AddIdentityCore<IdentityUser>(options =>
             {
                 options.User.RequireUniqueEmail = true;
@@ -51,6 +57,7 @@ public static class DependencyInjection
             .ValidateOnStart();
         services.TryAddSingleton(TimeProvider.System);
         services.AddScoped<IRefreshTokenService, RefreshTokenService>();
+        services.AddHostedService<RefreshTokenCleanupService>();
         return services;
     }
 
@@ -61,6 +68,7 @@ public static class DependencyInjection
             .Validate(options => IsConfiguredName(options.Issuer), "Jwt:Issuer must be set without surrounding whitespace.")
             .Validate(options => IsConfiguredName(options.Audience), "Jwt:Audience must be set without surrounding whitespace.")
             .Validate(options => options.HasValidSigningKey(), "Jwt:SecretKey must contain at least 32 bytes encoded as Base64.")
+            .Validate(options => options.HasValidPreviousSigningKey(), "Jwt:PreviousSecretKey must contain at least 32 bytes encoded as Base64 when configured.")
             .Validate(options => options.AccessTokenExpirationMinutes is >= 1 and <= 60,
                 "Jwt:AccessTokenExpirationMinutes must be between 1 and 60.")
             .ValidateOnStart();
@@ -70,7 +78,7 @@ public static class DependencyInjection
     }
 
     internal static void ConfigureDatabase(DbContextOptionsBuilder options, string connectionString) =>
-        options.UseSqlServer(connectionString, sql => sql.MigrationsHistoryTable("__AuthMigrationsHistory", "dbo"));
+        options.UseSqlServer(connectionString, sql => sql.MigrationsHistoryTable("__AuthMigrationsHistory", "dbo").CommandTimeout(30));
 
     private static bool IsConfiguredName(string value) =>
         !string.IsNullOrWhiteSpace(value) && value.Length == value.Trim().Length;

@@ -25,4 +25,7 @@ internal static class CartErrors
 
     internal static readonly Error Concurrency = Error.Conflict("cart.concurrency",
         "The cart changed. Reload it before submitting another change.");
+
+    internal static Error CapacityReached(int maxItems) => Error.Conflict("cart.capacity_reached",
+        $"A shopping cart cannot contain more than {maxItems} distinct items.");
 }

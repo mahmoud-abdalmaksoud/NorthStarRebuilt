@@ -23,14 +23,32 @@ public sealed class OrdersOutboxProcessor(
         var dbContext = scope.ServiceProvider.GetRequiredService<OrdersDbContext>();
         var publisher = scope.ServiceProvider.GetRequiredService<IPublisher>();
 
-        var pending = await dbContext.OutboxMessages
-            .Where(m => m.ProcessedAt == null && m.RetryCount < options.OutboxMaxRetryAttempts)
-            .OrderBy(m => m.OccurredAt)
-            .Take(batchSize)
-            .ToListAsync(cancellationToken);
+        var useSqlLocking = dbContext.Database.IsSqlServer();
+        await using var transaction = useSqlLocking
+            ? await dbContext.Database.BeginTransactionAsync(cancellationToken)
+            : null;
+
+        var pending = useSqlLocking
+            ? await dbContext.OutboxMessages
+                .FromSql($"""
+                    SELECT TOP ({batchSize}) *
+                    FROM [orders].[OutboxMessages] WITH (UPDLOCK, READPAST, ROWLOCK)
+                    WHERE [ProcessedAt] IS NULL AND [RetryCount] < {options.OutboxMaxRetryAttempts}
+                    ORDER BY [OccurredAt] ASC
+                    """)
+                .ToListAsync(cancellationToken)
+            : await dbContext.OutboxMessages
+                .Where(m => m.ProcessedAt == null && m.RetryCount < options.OutboxMaxRetryAttempts)
+                .OrderBy(m => m.OccurredAt)
+                .Take(batchSize)
+                .ToListAsync(cancellationToken);
 
         if (pending.Count == 0)
+        {
+            if (transaction is not null)
+                await transaction.CommitAsync(cancellationToken);
             return 0;
+        }
 
         var publishedCount = 0;
         foreach (var message in pending)
@@ -69,6 +87,8 @@ public sealed class OrdersOutboxProcessor(
         }
 
         await dbContext.SaveChangesAsync(cancellationToken);
+        if (transaction is not null)
+            await transaction.CommitAsync(cancellationToken);
         return publishedCount;
     }
 }

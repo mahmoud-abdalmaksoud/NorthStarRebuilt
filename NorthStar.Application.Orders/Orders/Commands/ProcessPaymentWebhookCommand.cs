@@ -120,8 +120,8 @@ internal sealed class ProcessPaymentWebhookCommandHandler(
         if (orderSnapshot is null)
             return Result<PaymentWebhookResultDto>.Failure(OrdersErrors.OrderNotFound);
 
-        // Already paid or further along -> idempotent success.
-        if (orderSnapshot.Status is OrderStatus.Paid or OrderStatus.Processing or OrderStatus.Shipped or OrderStatus.Delivered)
+        // Already paid, further along, or already refunded -> idempotent success (never trigger duplicate refund).
+        if (orderSnapshot.Status is OrderStatus.Paid or OrderStatus.Processing or OrderStatus.Shipped or OrderStatus.Delivered or OrderStatus.Refunded)
         {
             await processedEvents.TryRecordAsync(
                 webhookEvent.Provider, webhookEvent.ProviderEventId, webhookEvent.EventType, orderSnapshot.Id,
@@ -129,7 +129,7 @@ internal sealed class ProcessPaymentWebhookCommandHandler(
 
             return Result<PaymentWebhookResultDto>.Success(new PaymentWebhookResultDto(
                 webhookEvent.ProviderEventId, webhookEvent.EventType, orderSnapshot.Id, Duplicate: true, Processed: false,
-                Note: "Order is already paid."));
+                Note: orderSnapshot.Status == OrderStatus.Refunded ? "Order is already refunded." : "Order is already paid."));
         }
 
         if (!string.IsNullOrWhiteSpace(orderSnapshot.PaymentIntentId) &&
@@ -190,7 +190,7 @@ internal sealed class ProcessPaymentWebhookCommandHandler(
             if (order is null)
                 return Result<PaidTransitionOutcome>.Failure(OrdersErrors.OrderNotFound);
 
-            if (order.Status is OrderStatus.Paid or OrderStatus.Processing or OrderStatus.Shipped or OrderStatus.Delivered)
+            if (order.Status is OrderStatus.Paid or OrderStatus.Processing or OrderStatus.Shipped or OrderStatus.Delivered or OrderStatus.Refunded)
             {
                 processedEvents.Stage(webhookEvent.Provider, webhookEvent.ProviderEventId, webhookEvent.EventType, order.Id.Value, processedAt);
                 return Result<PaidTransitionOutcome>.Success(PaidTransitionOutcome.AlreadyPaid);

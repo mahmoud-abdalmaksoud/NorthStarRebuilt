@@ -1,5 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using MediatR;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using NorthStar.Api.Catalog.Contracts;
 using NorthStar.Api.Catalog.Http;
@@ -9,6 +10,7 @@ using NorthStar.Application.Catalog.Products.Queries;
 
 namespace NorthStar.Api.Catalog.Controllers;
 
+[AllowAnonymous]
 [Route("api/catalog")]
 public sealed class CatalogLookupsController(ISender sender) : CatalogController
 {

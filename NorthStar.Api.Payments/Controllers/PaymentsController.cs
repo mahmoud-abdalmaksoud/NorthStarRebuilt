@@ -2,6 +2,8 @@ using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
+using NorthStar.Api.Common;
 using NorthStar.Application.Payments.Commands;
 using NorthStar.Application.Payments.Contracts;
 using NorthStar.Application.Payments.Queries;
@@ -17,6 +19,7 @@ public sealed class PaymentsController(ISender sender) : PaymentsControllerBase
     /// using strictly server-side order data. Never accepts a client-supplied payable amount.
     /// </summary>
     [HttpPost("orders/{orderId:guid}/checkout-session")]
+    [EnableRateLimiting(AuthPolicies.CheckoutRateLimit)]
     [ProducesResponseType<InitiatedCheckoutPaymentDto>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]

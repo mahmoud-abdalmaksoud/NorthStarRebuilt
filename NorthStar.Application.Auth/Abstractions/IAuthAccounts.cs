@@ -12,6 +12,8 @@ public interface IAuthAccounts
     Task<PasswordResetMessage?> CreatePasswordResetAsync(string email, CancellationToken cancellationToken);
     Task<Result<Unit>> ResetPasswordAsync(string email, string code, string newPassword, CancellationToken cancellationToken);
     Task<Result<Unit>> AssignRoleAsync(string userId, string role, CancellationToken cancellationToken);
+    Task<Result<Unit>> RevokeAllSessionsAsync(string userId, CancellationToken cancellationToken) =>
+        Task.FromResult(Result<Unit>.Success(Unit.Value));
 }
 
 public sealed class AuthenticatedAccount(AuthUser user, string? securityStamp)

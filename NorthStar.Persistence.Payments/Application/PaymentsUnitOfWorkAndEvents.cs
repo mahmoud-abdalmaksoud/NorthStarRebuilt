@@ -145,6 +145,8 @@ internal sealed class PaymentsUnitOfWork(PaymentsDbContext context) : IPaymentsU
     {
         if (message.Contains("UX_Payments_ExternalSessionId", StringComparison.OrdinalIgnoreCase))
             return PaymentsUniqueConstraintKind.ExternalSessionId;
+        if (message.Contains("UX_Payments_OrderId_Active", StringComparison.OrdinalIgnoreCase))
+            return PaymentsUniqueConstraintKind.ActiveOrderPayment;
         if (message.Contains("PK_ProcessedWebhookEvents", StringComparison.OrdinalIgnoreCase))
             return PaymentsUniqueConstraintKind.ProcessedWebhookEvent;
         return PaymentsUniqueConstraintKind.Unknown;

@@ -195,7 +195,7 @@ public static partial class SensitiveDataMasker
     [GeneratedRegex(@"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b", RegexOptions.CultureInvariant)]
     private static partial Regex JwtRegex();
 
-    [GeneratedRegex(@"(?i)((?:password|passwd|pwd|secret|client_secret|webhook_secret|access_token|refresh_token|id_token|token|apikey|api_key|x-api-key|authorization|signature|cvv|cvc)\s*[:=]\s*)([^;,&\s""']+)", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"(?i)((?:password|passwd|pwd|secret|client_secret|webhook_secret|access_token|refresh_token|id_token|token|apikey|api_key|x-api-key|authorization|signature|cvv|cvc)\s*[:=]\s*)(?:""[^""]*""|'[^']*'|[^;,&\s""']+)", RegexOptions.CultureInvariant)]
     private static partial Regex KeyValueSecretRegex();
 
     [GeneratedRegex(@"\b(?:sk|rk)_(?:test|live)_[A-Za-z0-9]{10,}\b|\bwhsec_[A-Za-z0-9]{10,}\b", RegexOptions.CultureInvariant)]

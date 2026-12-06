@@ -66,7 +66,8 @@ public sealed record VerifiedWebhookEvent(
     string? Currency,
     string? FailureCode,
     string? FailureReason,
-    DateTime OccurredAtUtc);
+    DateTime OccurredAtUtc,
+    bool? IsFullRefund = null);
 
 /// <summary>
 /// Provider-agnostic payment gateway abstraction isolating Stripe (or future gateways like Paymob)

@@ -135,7 +135,21 @@ internal sealed class RefundOrderPaymentCommandHandler(
         if (snapshot.Status != PaymentStatus.Succeeded || string.IsNullOrWhiteSpace(snapshot.ExternalPaymentIntentId))
             return Result<RefundedOrderPaymentDto>.Failure(PaymentsErrors.RefundNotAllowed);
 
-        var refundMoney = Money.From(request.Amount, Currency.From(request.Currency));
+        Money refundMoney;
+        try
+        {
+            refundMoney = Money.From(request.Amount, Currency.From(request.Currency));
+        }
+        catch (ArgumentException)
+        {
+            return Result<RefundedOrderPaymentDto>.Failure(PaymentsErrors.PaymentAmountMismatch);
+        }
+
+        if (!string.Equals(refundMoney.Currency.Code, snapshot.Currency.Code, StringComparison.Ordinal) ||
+            refundMoney.Amount > snapshot.Amount.Amount)
+        {
+            return Result<RefundedOrderPaymentDto>.Failure(PaymentsErrors.PaymentAmountMismatch);
+        }
 
         // Step 2: Issue refund with payment provider OUTSIDE DB transaction.
         Result<GatewayRefundResult> gatewayResult;

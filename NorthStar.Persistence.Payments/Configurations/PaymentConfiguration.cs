@@ -52,6 +52,9 @@ internal sealed class PaymentConfiguration : IEntityTypeConfiguration<Payment>
         builder.HasIndex(p => p.ExternalSessionId, "UX_Payments_ExternalSessionId")
             .IsUnique()
             .HasFilter("[ExternalSessionId] IS NOT NULL");
+        builder.HasIndex(p => p.OrderId, "UX_Payments_OrderId_Active")
+            .IsUnique()
+            .HasFilter("[Status] IN (1, 2)");
         builder.HasIndex(p => p.ExternalPaymentIntentId, "IX_Payments_ExternalPaymentIntentId")
             .HasFilter("[ExternalPaymentIntentId] IS NOT NULL");
         builder.HasIndex(p => new { p.OrderId, p.CreatedAt }, "IX_Payments_OrderId_CreatedAt")

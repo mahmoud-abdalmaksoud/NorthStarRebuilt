@@ -21,10 +21,8 @@ public static class DependencyInjection
         services.TryAddSingleton(TimeProvider.System);
         services.TryAddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         services.AddMediatR(configuration =>
-        {
-            configuration.RegisterServicesFromAssemblyContaining<ReceiveStockCommand>();
-            configuration.AddOpenBehavior(typeof(ValidationBehavior<,>));
-        });
+            configuration.RegisterServicesFromAssemblyContaining<ReceiveStockCommand>());
+        services.AddApplicationValidationBehavior();
         services.AddValidatorsFromAssemblyContaining<ReceiveStockCommandValidator>();
         services.AddScoped<InventoryCommandExecutor>();
         services.AddScoped<CatalogProductVerifier>();

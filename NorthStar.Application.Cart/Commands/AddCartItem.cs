@@ -30,6 +30,7 @@ public sealed class AddCartItemHandler(
     ILogger<AddCartItemHandler>? logger = null)
     : IRequestHandler<AddCartItem, Result<CartMutationResult>>
 {
+    public const int MaxDistinctItems = 100;
     private readonly ILogger<AddCartItemHandler> _logger = logger ?? NullLogger<AddCartItemHandler>.Instance;
 
     public async Task<Result<CartMutationResult>> Handle(AddCartItem request, CancellationToken cancellationToken)
@@ -38,6 +39,9 @@ public sealed class AddCartItemHandler(
         var result = await executor.ExecuteAsync(request.UserId, async cart =>
         {
             var existing = cart?.Items.FirstOrDefault(item => item.ProductId == request.ProductId);
+            if (existing is null && cart is not null && cart.Items.Count >= MaxDistinctItems)
+                return Result<CartMutationResult>.Failure(CartErrors.CapacityReached(MaxDistinctItems));
+
             if (existing is not null && request.VariantId is not null && request.VariantId != existing.VariantId)
                 return Result<CartMutationResult>.Failure(CartErrors.VariantConflict);
 

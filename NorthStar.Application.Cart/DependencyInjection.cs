@@ -14,10 +14,8 @@ public static class DependencyInjection
     {
         services.TryAddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         services.AddMediatR(configuration =>
-        {
-            configuration.RegisterServicesFromAssemblyContaining<AddCartItem>();
-            configuration.AddOpenBehavior(typeof(ValidationBehavior<,>));
-        });
+            configuration.RegisterServicesFromAssemblyContaining<AddCartItem>());
+        services.AddApplicationValidationBehavior();
         services.AddValidatorsFromAssemblyContaining<AddCartItemValidator>();
         services.AddScoped<CartCommandExecutor>();
         services.AddScoped<ICartCheckoutService, CartCheckoutService>();

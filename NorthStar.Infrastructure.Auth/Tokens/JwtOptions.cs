@@ -12,6 +12,7 @@ public sealed class JwtOptions
     public string Issuer { get; init; } = string.Empty;
     public string Audience { get; init; } = string.Empty;
     public string SecretKey { get; init; } = string.Empty;
+    public string? PreviousSecretKey { get; init; }
     public int AccessTokenExpirationMinutes { get; init; } = 15;
 
     public TokenValidationParameters CreateValidationParameters() => new()
@@ -23,7 +24,7 @@ public sealed class JwtOptions
         IgnoreTrailingSlashWhenValidatingAudience = false,
         RequireAudience = true,
         ValidateIssuerSigningKey = true,
-        IssuerSigningKey = CreateSigningKey(),
+        IssuerSigningKeys = CreateValidationKeys(),
         RequireSignedTokens = true,
         ValidAlgorithms = [SigningAlgorithm],
         ValidateLifetime = true,
@@ -35,13 +36,26 @@ public sealed class JwtOptions
 
     internal SymmetricSecurityKey CreateSigningKey() => new(Convert.FromBase64String(SecretKey));
 
-    internal bool HasValidSigningKey()
+    private IEnumerable<SecurityKey> CreateValidationKeys()
     {
-        if (string.IsNullOrWhiteSpace(SecretKey)) return false;
+        if (string.IsNullOrWhiteSpace(PreviousSecretKey))
+            return [CreateSigningKey()];
+
+        return [CreateSigningKey(), new SymmetricSecurityKey(Convert.FromBase64String(PreviousSecretKey))];
+    }
+
+    internal bool HasValidSigningKey() => IsValidBase64Key(SecretKey);
+
+    internal bool HasValidPreviousSigningKey() =>
+        string.IsNullOrWhiteSpace(PreviousSecretKey) || IsValidBase64Key(PreviousSecretKey);
+
+    private static bool IsValidBase64Key(string? key)
+    {
+        if (string.IsNullOrWhiteSpace(key)) return false;
 
         try
         {
-            return Convert.FromBase64String(SecretKey).Length >= 32;
+            return Convert.FromBase64String(key).Length >= 32;
         }
         catch (FormatException)
         {

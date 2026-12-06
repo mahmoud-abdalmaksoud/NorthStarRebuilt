@@ -98,7 +98,7 @@ internal sealed class CancelOrderCommandHandler(
         {
             try
             {
-                await paymentGateway.CancelPaymentIntentAsync(paymentIntentToCancel, CancellationToken.None);
+                await paymentGateway.CancelPaymentIntentAsync(request.OrderId, paymentIntentToCancel, CancellationToken.None);
             }
             catch (Exception exception)
             {

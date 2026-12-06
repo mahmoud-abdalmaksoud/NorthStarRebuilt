@@ -64,6 +64,10 @@ public interface IPaymentGateway
     Task<Result<bool>> CancelPaymentIntentAsync(
         string paymentIntentId, CancellationToken cancellationToken);
 
+    Task<Result<bool>> CancelPaymentIntentAsync(
+        Guid orderId, string paymentIntentId, CancellationToken cancellationToken) =>
+        CancelPaymentIntentAsync(paymentIntentId, cancellationToken);
+
     Task<Result<RefundPaymentResult>> RefundAsync(
         RefundPaymentRequest request, CancellationToken cancellationToken);
 

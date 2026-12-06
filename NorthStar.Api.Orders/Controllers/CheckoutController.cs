@@ -2,6 +2,8 @@ using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
+using NorthStar.Api.Common;
 using NorthStar.Api.Orders.Contracts;
 using NorthStar.Application.Orders.Checkout;
 
@@ -41,6 +43,7 @@ public sealed class CheckoutController(ISender sender) : OrdersControllerBase
             cancellationToken));
 
     [HttpPost("place-order")]
+    [EnableRateLimiting(AuthPolicies.CheckoutRateLimit)]
     [ProducesResponseType<PlaceOrderResultDto>(StatusCodes.Status201Created)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status503ServiceUnavailable)]

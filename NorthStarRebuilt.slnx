@@ -62,6 +62,7 @@
     <Project Path="NorthStar.Integration.Payments.Tests/NorthStar.Integration.Payments.Tests.csproj" />
     <Project Path="NorthStar.Integration.Wishlist.Tests/NorthStar.Integration.Wishlist.Tests.csproj" />
     <Project Path="NorthStar.Persistence.Catalog.Tests/NorthStar.Persistence.Catalog.Tests.csproj" />
+    <Project Path="NorthStar.Security.Tests/NorthStar.Security.Tests.csproj" />
   </Folder>
   <Folder Name="/Wishlist/">
     <Project Path="NorthStar.Api.Wishlist/NorthStar.Api.Wishlist.csproj" />

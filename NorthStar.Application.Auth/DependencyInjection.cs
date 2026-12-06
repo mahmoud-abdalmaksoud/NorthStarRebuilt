@@ -13,10 +13,8 @@ public static class DependencyInjection
     {
         services.TryAddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         services.AddMediatR(configuration =>
-        {
-            configuration.RegisterServicesFromAssemblyContaining<RegisterUserCommand>();
-            configuration.AddOpenBehavior(typeof(ValidationBehavior<,>));
-        });
+            configuration.RegisterServicesFromAssemblyContaining<RegisterUserCommand>());
+        services.AddApplicationValidationBehavior();
         services.AddValidatorsFromAssemblyContaining<RegisterUserValidator>();
         return services;
     }

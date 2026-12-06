@@ -51,6 +51,7 @@ public sealed class PaymentsCommandExecutor(
     private static Error MapUniqueConstraintError(PaymentsUniqueConstraintKind kind) => kind switch
     {
         PaymentsUniqueConstraintKind.ProcessedWebhookEvent => PaymentsErrors.DuplicateWebhookEvent,
+        PaymentsUniqueConstraintKind.ActiveOrderPayment => PaymentsErrors.ActivePaymentAlreadyExists,
         _ => PaymentsErrors.ConcurrentModification
     };
 }

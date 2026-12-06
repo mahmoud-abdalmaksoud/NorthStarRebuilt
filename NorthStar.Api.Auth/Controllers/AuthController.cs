@@ -22,11 +22,15 @@ namespace NorthStar.Api.Auth.Controllers;
 public sealed class AuthController(ISender sender) : ControllerBase
 {
     private const string UserRoute = "Auth.UserById";
+    public const string RefreshCookieName = "ns_refresh";
+    public const string RefreshTransportHeader = "X-Auth-Refresh-Transport";
+    private const int CredentialRequestBodyLimitBytes = 8192;
     private string CurrentUserId => User.FindFirstValue(AuthPolicies.SubjectClaim)!;
 
     [AllowAnonymous]
     [EnableRateLimiting(AuthPolicies.CredentialRateLimit)]
     [HttpPost("register")]
+    [RequestSizeLimit(CredentialRequestBodyLimitBytes)]
     [ProducesResponseType<AuthUser>(StatusCodes.Status201Created)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status503ServiceUnavailable)]
@@ -41,17 +45,18 @@ public sealed class AuthController(ISender sender) : ControllerBase
     [AllowAnonymous]
     [EnableRateLimiting(AuthPolicies.CredentialRateLimit)]
     [HttpPost("login")]
+    [RequestSizeLimit(CredentialRequestBodyLimitBytes)]
     [ProducesResponseType<AuthSession>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
     public async Task<IActionResult> Login(CredentialsRequest request, CancellationToken cancellationToken) =>
-        Respond(await sender.Send(new LoginCommand(request.Email, request.Password), cancellationToken));
+        RespondSession(await sender.Send(new LoginCommand(request.Email, request.Password), cancellationToken));
 
     [AllowAnonymous]
     [EnableCors(AuthPolicies.OAuthClient)]
     [EnableRateLimiting(AuthPolicies.CredentialRateLimit)]
     [HttpPost("oauth/{provider}")]
     [Consumes("application/json")]
-    [RequestSizeLimit(8192)]
+    [RequestSizeLimit(CredentialRequestBodyLimitBytes)]
     [ProducesResponseType<AuthSession>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status403Forbidden)]
@@ -63,21 +68,45 @@ public sealed class AuthController(ISender sender) : ControllerBase
             Request.Headers.Origin.Count != 1)
             return ApiHttpErrors.FromApplication(HttpContext, [AuthErrors.OAuthRequestForbidden]);
 
-        return Respond(await sender.Send(new OAuthLoginCommand(provider, request.Code, Request.Headers.Origin.ToString()), cancellationToken));
+        return RespondSession(await sender.Send(new OAuthLoginCommand(provider, request.Code, Request.Headers.Origin.ToString()), cancellationToken));
     }
 
     [AllowAnonymous]
     [EnableRateLimiting(AuthPolicies.CredentialRateLimit)]
     [HttpPost("refresh")]
+    [RequestSizeLimit(CredentialRequestBodyLimitBytes)]
     [ProducesResponseType<AuthSession>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
-    public async Task<IActionResult> Refresh(RefreshTokenRequest request, CancellationToken cancellationToken) =>
-        Respond(await sender.Send(new RefreshTokenCommand(request.RefreshToken), cancellationToken));
+    public async Task<IActionResult> Refresh([FromBody] RefreshTokenRequest? request, CancellationToken cancellationToken)
+    {
+        var token = ResolveRefreshToken(request);
+        return RespondSession(await sender.Send(new RefreshTokenCommand(token), cancellationToken));
+    }
 
+    [EnableRateLimiting(AuthPolicies.CredentialRateLimit)]
     [HttpPost("logout")]
+    [RequestSizeLimit(CredentialRequestBodyLimitBytes)]
     [ProducesResponseType(StatusCodes.Status200OK)]
-    public async Task<IActionResult> Logout(RefreshTokenRequest request, CancellationToken cancellationToken) =>
-        Respond(await sender.Send(new LogoutCommand(CurrentUserId, request.RefreshToken), cancellationToken));
+    public async Task<IActionResult> Logout([FromBody] RefreshTokenRequest? request, CancellationToken cancellationToken)
+    {
+        var token = ResolveRefreshToken(request);
+        var result = await sender.Send(new LogoutCommand(CurrentUserId, token), cancellationToken);
+        if (result.IsSuccess)
+            ClearRefreshCookie();
+        return Respond(result);
+    }
+
+    [EnableRateLimiting(AuthPolicies.CredentialRateLimit)]
+    [HttpPost("logout-all")]
+    [RequestSizeLimit(CredentialRequestBodyLimitBytes)]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    public async Task<IActionResult> LogoutAll(CancellationToken cancellationToken)
+    {
+        var result = await sender.Send(new LogoutAllCommand(CurrentUserId), cancellationToken);
+        if (result.IsSuccess)
+            ClearRefreshCookie();
+        return Respond(result);
+    }
 
     [HttpGet("me")]
     [ProducesResponseType<AuthUser>(StatusCodes.Status200OK)]
@@ -93,6 +122,7 @@ public sealed class AuthController(ISender sender) : ControllerBase
 
     [EnableRateLimiting(AuthPolicies.CredentialRateLimit)]
     [HttpPost("change-password")]
+    [RequestSizeLimit(CredentialRequestBodyLimitBytes)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     public async Task<IActionResult> ChangePassword(ChangePasswordRequest request, CancellationToken cancellationToken) =>
         Respond(await sender.Send(new ChangePasswordCommand(CurrentUserId, request.CurrentPassword, request.NewPassword), cancellationToken));
@@ -100,6 +130,7 @@ public sealed class AuthController(ISender sender) : ControllerBase
     [AllowAnonymous]
     [EnableRateLimiting(AuthPolicies.CredentialRateLimit)]
     [HttpPost("forgot-password")]
+    [RequestSizeLimit(CredentialRequestBodyLimitBytes)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status503ServiceUnavailable)]
     public async Task<IActionResult> ForgotPassword(ForgotPasswordRequest request, CancellationToken cancellationToken) =>
@@ -108,17 +139,73 @@ public sealed class AuthController(ISender sender) : ControllerBase
     [AllowAnonymous]
     [EnableRateLimiting(AuthPolicies.CredentialRateLimit)]
     [HttpPost("reset-password")]
+    [RequestSizeLimit(CredentialRequestBodyLimitBytes)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     public async Task<IActionResult> ResetPassword(ResetPasswordRequest request, CancellationToken cancellationToken) =>
         Respond(await sender.Send(new ResetPasswordCommand(request.Email, request.Code, request.NewPassword), cancellationToken));
 
     [Authorize(Policy = AuthPolicies.Admin)]
     [HttpPost("users/{userId}/roles")]
+    [RequestSizeLimit(CredentialRequestBodyLimitBytes)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
     public async Task<IActionResult> AssignRole(string userId, AssignRoleRequest request, CancellationToken cancellationToken) =>
         Respond(await sender.Send(new AssignRoleCommand(CurrentUserId, userId, request.Role), cancellationToken));
+
+    private IActionResult RespondSession(Result<AuthSession> result)
+    {
+        if (!result.IsSuccess)
+            return ApiHttpErrors.FromApplication(HttpContext, result.Errors);
+
+        if (UsesCookieRefreshTransport())
+        {
+            Response.Cookies.Append(RefreshCookieName, result.Value.RefreshToken, new CookieOptions
+            {
+                HttpOnly = true,
+                Secure = Request.IsHttps,
+                SameSite = SameSiteMode.Strict,
+                Path = "/api/auth",
+                Expires = result.Value.RefreshTokenExpiresAt,
+                IsEssential = true
+            });
+        }
+
+        return Ok(result.Value);
+    }
+
+    private string ResolveRefreshToken(RefreshTokenRequest? request)
+    {
+        if (!string.IsNullOrWhiteSpace(request?.RefreshToken))
+            return request.RefreshToken;
+
+        // Cookie transport requires explicit anti-CSRF header to block cross-site form/fetch forgery.
+        if (string.Equals(Request.Headers["X-Requested-With"], "XMLHttpRequest", StringComparison.Ordinal) &&
+            Request.Cookies.TryGetValue(RefreshCookieName, out var cookieToken) &&
+            !string.IsNullOrWhiteSpace(cookieToken))
+        {
+            return cookieToken;
+        }
+
+        return request?.RefreshToken ?? string.Empty;
+    }
+
+    private bool UsesCookieRefreshTransport() =>
+        string.Equals(Request.Headers[RefreshTransportHeader], "cookie", StringComparison.OrdinalIgnoreCase);
+
+    private void ClearRefreshCookie()
+    {
+        if (Request.Cookies.ContainsKey(RefreshCookieName) || UsesCookieRefreshTransport())
+        {
+            Response.Cookies.Delete(RefreshCookieName, new CookieOptions
+            {
+                HttpOnly = true,
+                Secure = Request.IsHttps,
+                SameSite = SameSiteMode.Strict,
+                Path = "/api/auth"
+            });
+        }
+    }
 
     private IActionResult Respond<T>(Result<T> result) => result.IsSuccess
         ? Ok(result.Value) : ApiHttpErrors.FromApplication(HttpContext, result.Errors);

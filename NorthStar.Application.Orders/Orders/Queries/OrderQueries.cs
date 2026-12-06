@@ -50,7 +50,7 @@ public sealed class GetCustomerOrdersQueryValidator : AbstractValidator<GetCusto
     public GetCustomerOrdersQueryValidator()
     {
         RuleFor(q => q.CustomerId).CustomerIdRule();
-        RuleFor(q => q.Page).GreaterThanOrEqualTo(1);
+        RuleFor(q => q.Page).InclusiveBetween(1, int.MaxValue / 100);
         RuleFor(q => q.PageSize).InclusiveBetween(1, 100);
         RuleFor(q => q.Status).IsInEnum().When(q => q.Status.HasValue);
     }
@@ -80,10 +80,14 @@ public sealed class GetAdminOrdersQueryValidator : AbstractValidator<GetAdminOrd
     public GetAdminOrdersQueryValidator()
     {
         RuleFor(q => q.Search).NotNull();
-        RuleFor(q => q.Search.Page).GreaterThanOrEqualTo(1);
+        RuleFor(q => q.Search.Page).InclusiveBetween(1, int.MaxValue / 100);
         RuleFor(q => q.Search.PageSize).InclusiveBetween(1, 100);
         RuleFor(q => q.Search.CustomerId).MaximumLength(CustomerId.MaxLength);
-        RuleFor(q => q.Search.OrderNumber).MaximumLength(OrderNumber.MaxLength);
+        RuleFor(q => q.Search.OrderNumber)
+            .MaximumLength(OrderNumber.MaxLength)
+            .Must(value => value!.Trim().All(ch => char.IsAsciiLetterOrDigit(ch) || ch == '-'))
+            .When(q => !string.IsNullOrWhiteSpace(q.Search.OrderNumber))
+            .WithMessage("OrderNumber may contain only ASCII letters, digits, and hyphens.");
         RuleFor(q => q.Search.Status).IsInEnum().When(q => q.Search.Status.HasValue);
         RuleFor(q => q.Search)
             .Must(s => !s.FromUtc.HasValue || !s.ToUtc.HasValue || s.FromUtc <= s.ToUtc)

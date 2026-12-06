@@ -62,6 +62,11 @@ public static class PaymentsErrors
         "payments.concurrent_modification",
         "The payment record was modified concurrently. Please retry the operation.");
 
+    public static readonly Error ActivePaymentAlreadyExists = Error.Conflict(
+        "payments.active_payment_exists",
+        "An active checkout payment already exists for this order.",
+        "orderId");
+
     public static readonly Error RefundNotAllowed = Error.Conflict(
         "payments.refund_not_allowed",
         "Only a succeeded payment with a provider payment intent can be refunded.",

@@ -23,12 +23,12 @@ public static class SerilogSetup
     {
         if (Interlocked.Exchange(ref _selfLogInitialized, 1) == 1) return;
 
-        // Write internal Serilog/sink diagnostics strictly to stderr; never re-enter ILogger/Serilog.
+        // Write internal Serilog/sink diagnostics strictly to stderr; scrub any accidental secret fragments.
         SelfLog.Enable(message =>
         {
             try
             {
-                Console.Error.WriteLine($"[Serilog SelfLog] {message}");
+                Console.Error.WriteLine($"[Serilog SelfLog] {SensitiveDataMasker.ScrubText(message)}");
             }
             catch
             {
@@ -53,16 +53,39 @@ public static class SerilogSetup
 
         var httpContextAccessor = services.GetRequiredService<IHttpContextAccessor>();
 
+        var innerConfiguration = new LoggerConfiguration()
+            .ReadFrom.Configuration(configuration);
+        ConfigureDatabaseSink(innerConfiguration, configuration, dbOptions);
+        var sanitizingSink = new SanitizingLogEventSink(innerConfiguration.CreateLogger());
+
+        ApplyMinimumLevels(loggerConfiguration, configuration);
         loggerConfiguration
-            .ReadFrom.Configuration(configuration)
             .Enrich.FromLogContext()
             .Enrich.WithMachineName()
             .Enrich.WithThreadId()
             .Enrich.With(new RequestContextEnricher(httpContextAccessor, applicationName, environment.EnvironmentName))
             .Enrich.With<SensitiveDataEnricher>()
-            .Destructure.With<SensitiveDataDestructuringPolicy>();
+            .Destructure.With<SensitiveDataDestructuringPolicy>()
+            .WriteTo.Sink(sanitizingSink);
+    }
 
-        ConfigureDatabaseSink(loggerConfiguration, configuration, dbOptions);
+    private static void ApplyMinimumLevels(LoggerConfiguration loggerConfiguration, IConfiguration configuration)
+    {
+        var levelSection = configuration.GetSection("Serilog:MinimumLevel");
+        var defaultLevelText = levelSection["Default"];
+        var defaultLevel = Enum.TryParse<LogEventLevel>(defaultLevelText, ignoreCase: true, out var parsedDefault)
+            ? parsedDefault
+            : LogEventLevel.Information;
+        loggerConfiguration.MinimumLevel.Is(defaultLevel);
+
+        foreach (var child in levelSection.GetSection("Override").GetChildren())
+        {
+            if (!string.IsNullOrWhiteSpace(child.Key) &&
+                Enum.TryParse<LogEventLevel>(child.Value, ignoreCase: true, out var overrideLevel))
+            {
+                loggerConfiguration.MinimumLevel.Override(child.Key, overrideLevel);
+            }
+        }
     }
 
     public static ColumnOptions CreateSqlServerColumnOptions()

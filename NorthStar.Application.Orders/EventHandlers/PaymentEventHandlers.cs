@@ -39,8 +39,29 @@ public sealed class PaymentEventHandlers(
             return;
         }
 
-        if (orderSnapshot.Status is OrderStatus.Paid or OrderStatus.Processing or OrderStatus.Shipped or OrderStatus.Delivered)
+        if (orderSnapshot.Status == OrderStatus.Refunded)
             return;
+
+        if (orderSnapshot.Status is OrderStatus.Paid or OrderStatus.Processing or OrderStatus.Shipped or OrderStatus.Delivered)
+        {
+            // Defense-in-depth: if a second distinct payment session settled on an already-paid order, refund the duplicate charge.
+            if (!string.IsNullOrWhiteSpace(orderSnapshot.PaymentIntentId) &&
+                !string.IsNullOrWhiteSpace(notification.PaymentReference) &&
+                !string.Equals(orderSnapshot.PaymentIntentId, notification.PaymentReference, StringComparison.Ordinal))
+            {
+                logger.LogCritical(
+                    "Duplicate payment {PaymentId} ({PaymentReference}) succeeded for already-paid order {OrderId} (primary reference {PrimaryReference}). Initiating automatic refund.",
+                    notification.PaymentId, notification.PaymentReference, orderSnapshot.Id, orderSnapshot.PaymentIntentId);
+                await TriggerLatePaymentRefundAsync(
+                    orderSnapshot,
+                    notification.PaymentReference,
+                    $"Duplicate payment {notification.PaymentId} settled for already-paid order.",
+                    cancellationToken,
+                    $"duplicate-refund-{notification.PaymentId:N}");
+            }
+
+            return;
+        }
 
         Money paidMoney;
         try
@@ -104,7 +125,7 @@ public sealed class PaymentEventHandlers(
             if (order is null)
                 return Result<PaidOutcome>.Failure(OrdersErrors.OrderNotFound);
 
-            if (order.Status is OrderStatus.Paid or OrderStatus.Processing or OrderStatus.Shipped or OrderStatus.Delivered)
+            if (order.Status is OrderStatus.Paid or OrderStatus.Processing or OrderStatus.Shipped or OrderStatus.Delivered or OrderStatus.Refunded)
                 return Result<PaidOutcome>.Success(PaidOutcome.AlreadyPaid);
 
             if (order.Status != OrderStatus.PendingPayment)
@@ -256,7 +277,8 @@ public sealed class PaymentEventHandlers(
     }
 
     private async Task TriggerLatePaymentRefundAsync(
-        OrderDetailsDto order, string paymentReference, string reason, CancellationToken cancellationToken)
+        OrderDetailsDto order, string paymentReference, string reason, CancellationToken cancellationToken,
+        string? idempotencyKey = null)
     {
         if (paymentsService is null)
         {
@@ -273,7 +295,7 @@ public sealed class PaymentEventHandlers(
                     order.TotalAmount,
                     order.Currency,
                     reason,
-                    $"late-refund-{order.Id:N}"),
+                    idempotencyKey ?? $"late-refund-{order.Id:N}"),
                 cancellationToken);
 
             if (!result.IsSuccess)

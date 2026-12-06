@@ -13,7 +13,7 @@ public sealed class LoginValidator : AbstractValidator<LoginCommand>
     public LoginValidator()
     {
         RuleFor(command => command.Email).Email();
-        RuleFor(command => command.Password).NotEmpty();
+        RuleFor(command => command.Password).NotEmpty().MaximumLength(128);
     }
 }
 

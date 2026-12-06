@@ -13,7 +13,7 @@ public sealed class OAuthLoginRequest
 
 public sealed class RefreshTokenRequest
 {
-    public required string RefreshToken { get; init; }
+    public string? RefreshToken { get; init; }
 }
 
 public sealed class ChangePasswordRequest

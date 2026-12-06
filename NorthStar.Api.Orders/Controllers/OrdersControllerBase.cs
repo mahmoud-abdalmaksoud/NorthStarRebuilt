@@ -13,10 +13,8 @@ namespace NorthStar.Api.Orders.Controllers;
 [ProducesResponseType<ProblemDetails>(StatusCodes.Status500InternalServerError)]
 public abstract class OrdersControllerBase : ControllerBase
 {
-    private const string AdminRole = "Admin";
-
     protected string CurrentUserId => User.FindFirstValue(AuthPolicies.SubjectClaim)!;
-    protected bool IsAdmin => User.IsInRole(AdminRole);
+    protected bool IsAdmin => User.IsInRole(AuthPolicies.AdminRole);
 
     protected IActionResult Respond<T>(Result<T> result) =>
         result.IsSuccess ? Ok(result.Value) : ApiHttpErrors.FromApplication(HttpContext, result.Errors);

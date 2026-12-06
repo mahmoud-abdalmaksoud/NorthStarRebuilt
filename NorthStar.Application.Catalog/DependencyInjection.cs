@@ -15,10 +15,8 @@ public static class DependencyInjection
     {
         services.TryAddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
         services.AddMediatR(configuration =>
-        {
-            configuration.RegisterServicesFromAssemblyContaining<CreateProduct>();
-            configuration.AddOpenBehavior(typeof(ValidationBehavior<,>));
-        });
+            configuration.RegisterServicesFromAssemblyContaining<CreateProduct>());
+        services.AddApplicationValidationBehavior();
         services.AddValidatorsFromAssemblyContaining<CreateProductValidator>();
         services.AddScoped<ProductCommandExecutor>();
         services.AddScoped<CatalogLookupCommandExecutor>();

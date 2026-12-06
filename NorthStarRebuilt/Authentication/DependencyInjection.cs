@@ -1,6 +1,4 @@
-using System.Globalization;
 using System.Security.Claims;
-using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.Extensions.Options;
@@ -15,13 +13,6 @@ internal static class DependencyInjection
 {
     internal static IServiceCollection AddApiAuthentication(this IServiceCollection services, IConfiguration configuration)
     {
-        services.AddCors(options => options.AddPolicy(AuthPolicies.OAuthClient, policy =>
-        {
-            var oauthOrigin = configuration["Authentication:Google:ClientOrigin"];
-            if (!string.IsNullOrEmpty(oauthOrigin)) policy.WithOrigins(oauthOrigin);
-            policy.WithMethods(HttpMethods.Post).WithHeaders("Content-Type", "X-Requested-With");
-        }));
-
         services.AddAccessTokenIssuance(configuration);
         services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme).AddJwtBearer();
         services.AddOptions<JwtBearerOptions>(JwtBearerDefaults.AuthenticationScheme)
@@ -32,29 +23,25 @@ internal static class DependencyInjection
                 bearer.SaveToken = false;
                 bearer.TokenValidationParameters = tokens.Value.CreateValidationParameters();
             });
+
+        var authenticatedWithSubject = new AuthorizationPolicyBuilder()
+            .RequireAuthenticatedUser()
+            .RequireAssertion(HasSubject)
+            .Build();
+
+        var fallbackPolicy = new AuthorizationPolicyBuilder()
+            .RequireAssertion(context =>
+                (context.Resource is HttpContext http && http.GetEndpoint() is null) ||
+                (context.User.Identity?.IsAuthenticated == true && HasSubject(context)))
+            .Build();
+
         services.AddAuthorizationBuilder()
-            .SetDefaultPolicy(new AuthorizationPolicyBuilder().RequireAuthenticatedUser()
-                .RequireAssertion(HasSubject).Build())
+            .SetDefaultPolicy(authenticatedWithSubject)
+            // Default-deny for all matched endpoints missing [AllowAnonymous], while letting unmatched routes return 404.
+            .SetFallbackPolicy(fallbackPolicy)
             .AddPolicy(AuthPolicies.Admin, policy => policy.RequireAuthenticatedUser()
                 .RequireAssertion(HasSubject).RequireRole(AuthRoles.Admin));
-        services.AddRateLimiter(options =>
-        {
-            options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
-            options.AddPolicy(AuthPolicies.CredentialRateLimit, context => RateLimitPartition.GetFixedWindowLimiter(
-                context.Connection.RemoteIpAddress?.MapToIPv6().ToString() ?? "unknown",
-                _ => new FixedWindowRateLimiterOptions { PermitLimit = 30, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
-            options.OnRejected = (context, _) =>
-            {
-                if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
-                    context.HttpContext.Response.Headers.RetryAfter = Math.Ceiling(retryAfter.TotalSeconds).ToString(CultureInfo.InvariantCulture);
-                var logger = context.HttpContext.RequestServices.GetService<ILoggerFactory>()?.CreateLogger("NorthStarRebuilt.Authentication.RateLimiting");
-                logger?.LogWarning(
-                    "Rate limit rejected request for {RequestMethod} {RequestPath}.",
-                    context.HttpContext.Request.Method,
-                    context.HttpContext.Request.Path.Value);
-                return ValueTask.CompletedTask;
-            };
-        });
+
         return services;
     }
 

@@ -12,13 +12,11 @@ namespace NorthStar.Api.Payments.Controllers;
 [ProducesResponseType<ProblemDetails>(StatusCodes.Status500InternalServerError)]
 public abstract class PaymentsControllerBase : ControllerBase
 {
-    private const string AdminRole = "Admin";
-
     protected string CurrentUserId =>
         User.FindFirstValue(AuthPolicies.SubjectClaim)
         ?? throw new InvalidOperationException("Authenticated user subject claim is missing.");
 
-    protected bool IsAdmin => User.IsInRole(AdminRole);
+    protected bool IsAdmin => User.IsInRole(AuthPolicies.AdminRole);
 
     protected IActionResult Respond<T>(Result<T> result) =>
         result.IsSuccess

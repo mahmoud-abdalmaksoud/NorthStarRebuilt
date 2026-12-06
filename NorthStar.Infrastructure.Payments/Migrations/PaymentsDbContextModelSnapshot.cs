@@ -148,6 +148,10 @@ namespace NorthStar.Infrastructure.Payments.Migrations
                         .IsUnique()
                         .HasFilter("[ExternalSessionId] IS NOT NULL");
 
+                    b.HasIndex(new[] { "OrderId" }, "UX_Payments_OrderId_Active")
+                        .IsUnique()
+                        .HasFilter("[Status] IN (1, 2)");
+
                     b.ToTable("Payments", "payments", t =>
                         {
                             t.HasCheckConstraint("CK_Payments_Amount", "[Amount] > 0");

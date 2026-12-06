@@ -47,4 +47,22 @@ public sealed class StripeOptions
 
     public bool HasApiKey => !string.IsNullOrWhiteSpace(ApiKey);
     public bool HasWebhookSecret => !string.IsNullOrWhiteSpace(WebhookSecret);
+
+    public bool HasValidProductionReturnUrls() =>
+        IsValidProductionHttpsUrl(SuccessUrl) && IsValidProductionHttpsUrl(CancelUrl);
+
+    private static bool IsValidProductionHttpsUrl(string? template)
+    {
+        if (string.IsNullOrWhiteSpace(template)) return false;
+        var candidate = template
+            .Replace("{CHECKOUT_SESSION_ID}", "cs_test_placeholder", StringComparison.OrdinalIgnoreCase)
+            .Replace("{ORDER_ID}", Guid.Empty.ToString("D"), StringComparison.OrdinalIgnoreCase);
+
+        if (!Uri.TryCreate(candidate, UriKind.Absolute, out var uri))
+            return false;
+
+        return string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) &&
+               !uri.IsLoopback &&
+               !string.Equals(uri.Host, "localhost", StringComparison.OrdinalIgnoreCase);
+    }
 }
