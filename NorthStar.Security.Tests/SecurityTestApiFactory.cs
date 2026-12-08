@@ -9,6 +9,8 @@ using Microsoft.IdentityModel.JsonWebTokens;
 using Microsoft.IdentityModel.Tokens;
 using NorthStar.Application.Auth;
 using NorthStar.Application.Auth.Abstractions;
+using NorthStar.Application.Auth.Staff;
+using NorthStar.Application.Common.Security;
 using NorthStarRebuilt;
 
 namespace NorthStar.Security.Tests;
@@ -19,8 +21,11 @@ internal sealed class SecurityTestApiFactory(
 {
     internal const string JwtIssuer = "NorthStar.Security.Api";
     internal const string JwtAudience = "NorthStar.Security.Client";
+    internal const string StaffAudience = "NorthStar.Security.Admin";
     internal string JwtSecretKey { get; } = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
     internal string PreviousJwtSecretKey { get; } = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+
+    private readonly Dictionary<Guid, StaffSessionValidationResult> _activeStaffSessions = [];
 
     internal HttpClient CreateAuthenticatedClient(string subject, params string[] roles)
     {
@@ -28,6 +33,21 @@ internal sealed class SecurityTestApiFactory(
         var issuer = Services.GetRequiredService<IAccessTokenIssuer>();
         var token = issuer.Issue(subject, $"{subject}@example.test", roles.Length == 0 ? [AuthRoles.Customer] : roles);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token.Token);
+        return client;
+    }
+
+    internal HttpClient CreateStaffClient(string subject, params string[] roles)
+    {
+        var client = CreateClient();
+        var staffIssuer = Services.GetRequiredService<IStaffAccessTokenIssuer>();
+        var effectiveRoles = roles.Length == 0 ? [StaffRoles.SuperAdmin] : roles;
+        var sessionId = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+        _activeStaffSessions[sessionId] = new StaffSessionValidationResult(
+            true, Guid.NewGuid(), subject, subject, sessionId, 1, now, effectiveRoles,
+            StaffRolePermissions.ResolvePermissions(effectiveRoles));
+        var (token, _) = staffIssuer.Issue(subject, $"{subject}@northstar.test", subject, sessionId, 1, now, effectiveRoles);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         return client;
     }
 
@@ -74,6 +94,8 @@ internal sealed class SecurityTestApiFactory(
             [HostDefaults.EnvironmentKey] = environment,
             ["DatabaseLogging:Enabled"] = "false",
             ["LogRetention:Enabled"] = "false",
+            ["Audit:EnableRetentionWorker"] = "false",
+            ["Auth:EnforceLiveCustomerSuspension"] = "false",
             ["Payments:EnableBackgroundWorkers"] = "false",
             ["Orders:EnableBackgroundWorkers"] = "false",
             ["Inventory:EnableBackgroundWorkers"] = "false",
@@ -102,8 +124,11 @@ internal sealed class SecurityTestApiFactory(
                 ["Jwt:SecretKey"] = JwtSecretKey,
                 ["Jwt:PreviousSecretKey"] = PreviousJwtSecretKey,
                 ["Jwt:AccessTokenExpirationMinutes"] = "15",
+                ["StaffJwt:Audience"] = StaffAudience,
                 ["DatabaseLogging:Enabled"] = "false",
                 ["LogRetention:Enabled"] = "false",
+                ["Audit:EnableRetentionWorker"] = "false",
+                ["Auth:EnforceLiveCustomerSuspension"] = "false",
                 ["Payments:EnableBackgroundWorkers"] = "false",
                 ["Orders:EnableBackgroundWorkers"] = "false",
                 ["Inventory:EnableBackgroundWorkers"] = "false",
@@ -120,5 +145,24 @@ internal sealed class SecurityTestApiFactory(
 
             configuration.AddInMemoryCollection(appConfig);
         });
+        builder.ConfigureServices(services =>
+        {
+            var existing = services.Where(s => s.ServiceType == typeof(IStaffSessionValidator)).ToList();
+            foreach (var d in existing) services.Remove(d);
+            services.AddScoped<IStaffSessionValidator>(_ => new StubStaffSessionValidator(_activeStaffSessions));
+        });
+    }
+
+    private sealed class StubStaffSessionValidator(Dictionary<Guid, StaffSessionValidationResult> sessions) : IStaffSessionValidator
+    {
+        public Task<StaffSessionValidationResult> ValidateAsync(
+            string userId, Guid sessionId, int tokenPermissionVersion, bool isBackgroundPoll, CancellationToken cancellationToken = default)
+        {
+            if (sessions.TryGetValue(sessionId, out var found) && found.UserId == userId && found.PermissionVersion == tokenPermissionVersion)
+                return Task.FromResult(found);
+
+            return Task.FromResult(new StaffSessionValidationResult(
+                false, Guid.Empty, string.Empty, string.Empty, Guid.Empty, 0, DateTimeOffset.MinValue, [], [], "UnknownTestSession"));
+        }
     }
 }

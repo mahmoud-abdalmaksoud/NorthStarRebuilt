@@ -6,7 +6,7 @@ public sealed record OrderItemDraft(ProductSnapshot Product, Money UnitPrice, in
 
 /// <summary>
 /// Immutable line item owned by an <see cref="Order"/> aggregate.
-/// Captures a historical snapshot of product details and unit price at order creation time.
+/// Captures a historical snapshot of product details, category, and unit price at order creation time.
 /// </summary>
 public sealed class OrderItem
 {
@@ -45,6 +45,8 @@ public sealed class OrderItem
         Size = product.Size;
         Color = product.Color;
         ImageUrl = product.ImageUrl;
+        CategoryId = product.CategoryId;
+        CategoryName = product.CategoryName;
         Currency = validatedUnitPrice.Currency;
         Quantity = quantity;
         _unitPriceAmount = validatedUnitPrice.Amount;
@@ -61,11 +63,13 @@ public sealed class OrderItem
     public string? Size { get; private set; }
     public string? Color { get; private set; }
     public string? ImageUrl { get; private set; }
+    public Guid? CategoryId { get; private set; }
+    public string? CategoryName { get; private set; }
     public Currency Currency { get; private set; }
     public int Quantity { get; private set; }
 
     public ProductSnapshot Product => ProductSnapshot.Create(
-        ProductId, ProductVariantId, ProductName, ProductSku, VariantSku, Size, Color, ImageUrl);
+        ProductId, ProductVariantId, ProductName, ProductSku, VariantSku, Size, Color, ImageUrl, CategoryId, CategoryName);
 
     public Money UnitPrice => Money.From(_unitPriceAmount, Currency);
     public Money LineTotal => Money.From(_lineTotalAmount, Currency);

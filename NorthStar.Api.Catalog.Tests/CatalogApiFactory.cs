@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using MediatR;
@@ -9,25 +10,49 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using NorthStar.Application.Auth;
 using NorthStar.Application.Auth.Abstractions;
+using NorthStar.Application.Auth.Staff;
+using NorthStar.Application.Common.Auditing;
+using NorthStar.Application.Common.Security;
 using NorthStarRebuilt;
 
 namespace NorthStar.Api.Catalog.Tests;
 
 internal sealed class CatalogApiFactory(
     string connectionString = "Server=unused;Database=CatalogTransportTests;Integrated Security=True;TrustServerCertificate=True",
-    RecordingSender? sender = null, string environment = "Production") : WebApplicationFactory<Program>
+    RecordingSender? sender = null, string environment = "Production", bool useRealAudit = false) : WebApplicationFactory<Program>
 {
     internal const string JwtIssuer = "NorthStar.Test.Api";
     internal const string JwtAudience = "NorthStar.Test.Client";
+    internal const string StaffJwtAudience = "NorthStar.Test.Admin";
     internal string JwtSecretKey { get; } = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
 
-    internal HttpClient CreateAdminClient()
+    private readonly ConcurrentDictionary<Guid, StaffSessionValidationResult> _activeStaffSessions = new();
+
+    internal HttpClient CreateAdminClient(params string[] roles)
     {
         var client = CreateClient();
-        var issuer = Services.GetRequiredService<IAccessTokenIssuer>();
-        var access = issuer.Issue("catalog-test-admin", "admin@example.test", [AuthRoles.Admin]);
-        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", access.Token);
+        var token = IssueStaffToken("catalog-test-admin", "admin@example.test", roles);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
         return client;
+    }
+
+    internal string IssueStaffToken(string subject, string email, params string[] roles)
+    {
+        var staffIssuer = Services.GetRequiredService<IStaffAccessTokenIssuer>();
+        var effectiveRoles = roles.Length == 0 ? [StaffRoles.SuperAdmin] : roles;
+        var sessionId = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+        _activeStaffSessions[sessionId] = new StaffSessionValidationResult(
+            true,
+            Guid.NewGuid(),
+            subject,
+            subject,
+            sessionId,
+            1,
+            now,
+            effectiveRoles,
+            StaffRolePermissions.ResolvePermissions(effectiveRoles));
+        return staffIssuer.Issue(subject, email, subject, sessionId, 1, now, effectiveRoles).Token;
     }
 
     protected override IHost CreateHost(IHostBuilder builder)
@@ -38,7 +63,15 @@ internal sealed class CatalogApiFactory(
             {
                 ["ConnectionStrings:Catalog"] = connectionString,
                 [HostDefaults.EnvironmentKey] = environment,
-                ["Payments:Provider"] = "Simulated"
+                ["Payments:Provider"] = "Simulated",
+                ["DatabaseLogging:Enabled"] = "false",
+                ["LogRetention:Enabled"] = "false",
+                ["Audit:EnableRetentionWorker"] = "false",
+                ["Auth:EnforceLiveCustomerSuspension"] = "false",
+                ["Payments:EnableBackgroundWorkers"] = "false",
+                ["Orders:EnableBackgroundWorkers"] = "false",
+                ["Inventory:EnableBackgroundWorkers"] = "false",
+                ["RefreshTokens:EnableCleanupWorker"] = "false"
             }));
         return base.CreateHost(builder);
     }
@@ -53,13 +86,55 @@ internal sealed class CatalogApiFactory(
                 ["Jwt:Audience"] = JwtAudience,
                 ["Jwt:SecretKey"] = JwtSecretKey,
                 ["Jwt:AccessTokenExpirationMinutes"] = "15",
-                ["Payments:Provider"] = "Simulated"
+                ["StaffJwt:Audience"] = StaffJwtAudience,
+                ["Payments:Provider"] = "Simulated",
+                ["DatabaseLogging:Enabled"] = "false",
+                ["LogRetention:Enabled"] = "false",
+                ["Audit:EnableRetentionWorker"] = "false",
+                ["Auth:EnforceLiveCustomerSuspension"] = "false",
+                ["Payments:EnableBackgroundWorkers"] = "false",
+                ["Orders:EnableBackgroundWorkers"] = "false",
+                ["Inventory:EnableBackgroundWorkers"] = "false",
+                ["RefreshTokens:EnableCleanupWorker"] = "false"
             }));
-        if (sender is not null)
-            builder.ConfigureServices(services =>
+        builder.ConfigureServices(services =>
+        {
+            services.RemoveAll<IStaffSessionValidator>();
+            services.AddScoped<IStaffSessionValidator>(_ => new StubStaffSessionValidator(_activeStaffSessions));
+
+            if (!useRealAudit)
+            {
+                services.RemoveAll<IAuditWriter>();
+                services.AddScoped<IAuditWriter>(_ => NullAuditWriter.Instance);
+            }
+
+            if (sender is not null)
             {
                 services.RemoveAll<ISender>();
                 services.AddSingleton<ISender>(sender);
-            });
+            }
+        });
+    }
+
+    private sealed class StubStaffSessionValidator(
+        ConcurrentDictionary<Guid, StaffSessionValidationResult> sessions) : IStaffSessionValidator
+    {
+        public Task<StaffSessionValidationResult> ValidateAsync(
+            string userId,
+            Guid sessionId,
+            int permissionVersion,
+            bool isBackgroundPoll,
+            CancellationToken cancellationToken = default)
+        {
+            if (sessions.TryGetValue(sessionId, out var found) &&
+                string.Equals(found.UserId, userId, StringComparison.Ordinal) &&
+                found.PermissionVersion == permissionVersion)
+            {
+                return Task.FromResult(found);
+            }
+
+            return Task.FromResult(new StaffSessionValidationResult(
+                false, Guid.Empty, string.Empty, string.Empty, Guid.Empty, 0, DateTimeOffset.MinValue, [], [], "Session not active."));
+        }
     }
 }

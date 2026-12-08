@@ -25,8 +25,10 @@ internal sealed class OrderItemConfiguration : IEntityTypeConfiguration<OrderIte
         builder.Property(i => i.ProductSku).HasMaxLength(ProductSnapshot.SkuMaxLength).IsUnicode(false).IsRequired();
         builder.Property(i => i.VariantSku).HasMaxLength(ProductSnapshot.SkuMaxLength).IsUnicode(false);
         builder.Property(i => i.Size).HasColumnName("VariantSize").HasMaxLength(ProductSnapshot.VariantAttributeMaxLength);
-        builder.Property(i => i.Color).HasColumnName("VariantColor").HasMaxLength(ProductSnapshot.VariantAttributeMaxLength);
+        builder.Property(i => i.Color).HasColumnName("VariantColor").HasMaxLength(ProductSnapshot.ColorMaxLength);
         builder.Property(i => i.ImageUrl).HasMaxLength(ProductSnapshot.ImageUrlMaxLength);
+        builder.Property(i => i.CategoryId);
+        builder.Property(i => i.CategoryName).HasMaxLength(ProductSnapshot.CategoryNameMaxLength);
         builder.Property(i => i.Currency).HasConversion(OrderConverters.Currency)
             .HasMaxLength(Currency.CodeLength).IsFixedLength().IsUnicode(false).IsRequired();
         builder.Property(i => i.Quantity).IsRequired();

@@ -1,20 +1,23 @@
 using System.ComponentModel.DataAnnotations;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
-using NorthStar.Api.Common;
 using Microsoft.AspNetCore.Mvc;
 using NorthStar.Api.Catalog.Contracts;
 using NorthStar.Api.Catalog.Http;
+using NorthStar.Api.Common;
 using NorthStar.Application.Catalog.Common;
 using NorthStar.Application.Catalog.Products.Commands;
 using NorthStar.Application.Catalog.Products.Queries;
+using NorthStar.Application.Common.Contracts;
 
 namespace NorthStar.Api.Catalog.Controllers;
 
 [Route("api/catalog/admin/products/{productId:guid}/variants")]
-[Authorize(Policy = AuthPolicies.Admin)]
-public sealed class ProductVariantsController(ISender sender) : CatalogController
+[Authorize(Policy = AuthPolicies.CatalogManage)]
+public sealed class ProductVariantsController(ISender sender, IAuthoritativeStockReader? stockReader = null) : CatalogController
 {
+    private readonly IAuthoritativeStockReader _stockReader = stockReader ?? DisabledAuthoritativeStockReader.Instance;
+
     [HttpPost]
     [ProductVersion]
     [ProducesResponseType<ProductMutationResult>(200)]
@@ -42,14 +45,24 @@ public sealed class ProductVariantsController(ISender sender) : CatalogControlle
     [HttpPost("{variantId:guid}/stock/restock")]
     [ProductVersion]
     [ProducesResponseType<ProductMutationResult>(200)]
-    public async Task<IActionResult> Restock(Guid productId, Guid variantId, [FromBody] StockRequest request, [FromHeader(Name = "If-Match"), Required] string ifMatch, CancellationToken cancellationToken) =>
-        Mutation(await sender.Send(new RestockVariant(productId, ExpectedVersion, variantId, request.Quantity), cancellationToken));
+    public async Task<IActionResult> Restock(Guid productId, Guid variantId, [FromBody] StockRequest request, [FromHeader(Name = "If-Match"), Required] string ifMatch, CancellationToken cancellationToken)
+    {
+        if (_stockReader.IsAuthoritativeEnabled)
+            return ApiHttpErrors.Response(HttpContext, 409, [new ApiError("catalog.inventory_managed_stock", "Stock quantities are managed through warehouse Inventory endpoints (/api/inventory/receive, /increase, /adjust).")]);
+
+        return Mutation(await sender.Send(new RestockVariant(productId, ExpectedVersion, variantId, request.Quantity), cancellationToken));
+    }
 
     [HttpPost("{variantId:guid}/stock/reduce")]
     [ProductVersion]
     [ProducesResponseType<ProductMutationResult>(200)]
-    public async Task<IActionResult> ReduceStock(Guid productId, Guid variantId, [FromBody] StockRequest request, [FromHeader(Name = "If-Match"), Required] string ifMatch, CancellationToken cancellationToken) =>
-        Mutation(await sender.Send(new ReduceVariantStock(productId, ExpectedVersion, variantId, request.Quantity), cancellationToken));
+    public async Task<IActionResult> ReduceStock(Guid productId, Guid variantId, [FromBody] StockRequest request, [FromHeader(Name = "If-Match"), Required] string ifMatch, CancellationToken cancellationToken)
+    {
+        if (_stockReader.IsAuthoritativeEnabled)
+            return ApiHttpErrors.Response(HttpContext, 409, [new ApiError("catalog.inventory_managed_stock", "Stock quantities are managed through warehouse Inventory endpoints (/api/inventory/decrease, /adjust).")]);
+
+        return Mutation(await sender.Send(new ReduceVariantStock(productId, ExpectedVersion, variantId, request.Quantity), cancellationToken));
+    }
 
     [HttpPut("{variantId:guid}/images/{imageId:guid}")]
     [ProductVersion]
@@ -63,4 +76,3 @@ public sealed class ProductVariantsController(ISender sender) : CatalogControlle
     public async Task<IActionResult> RemoveImage(Guid productId, Guid variantId, Guid imageId, [FromHeader(Name = "If-Match"), Required] string ifMatch, CancellationToken cancellationToken) =>
         Mutation(await sender.Send(new RemoveVariantImage(productId, ExpectedVersion, variantId, imageId), cancellationToken));
 }
-

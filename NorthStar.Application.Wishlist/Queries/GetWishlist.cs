@@ -42,7 +42,7 @@ public sealed class GetWishlistHandler(
             var isAvailable = product is { IsActive: true } && product.Offers.Any(offer =>
                 offer.IsActive &&
                 availability.TryGetValue(new ProductStockKey(product.Id, offer.VariantId), out var stock) &&
-                stock.TotalAvailable >= 1);
+                stock.FulfillableAvailable >= 1);
             return new WishlistItemDto(item.ProductId, item.AddedAt, product?.Name, product?.ImageUrl, isAvailable);
         }).ToArray();
 

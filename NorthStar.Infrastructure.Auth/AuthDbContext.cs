@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using NorthStar.Infrastructure.Auth.Staff;
 using NorthStar.Infrastructure.Auth.Tokens;
 
 namespace NorthStar.Infrastructure.Auth;
@@ -11,6 +12,14 @@ public sealed class AuthDbContext(DbContextOptions<AuthDbContext> options) : Ide
 
     internal DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
     internal DbSet<RefreshTokenFamily> RefreshTokenFamilies => Set<RefreshTokenFamily>();
+    internal DbSet<StaffProfile> StaffProfiles => Set<StaffProfile>();
+    internal DbSet<StaffRoleAssignment> StaffRoleAssignments => Set<StaffRoleAssignment>();
+    internal DbSet<StaffRecoveryCode> StaffRecoveryCodes => Set<StaffRecoveryCode>();
+    internal DbSet<StaffSession> StaffSessions => Set<StaffSession>();
+    internal DbSet<StaffMfaChallenge> StaffMfaChallenges => Set<StaffMfaChallenge>();
+    internal DbSet<StaffInvitation> StaffInvitations => Set<StaffInvitation>();
+    internal DbSet<CustomerProfile> CustomerProfiles => Set<CustomerProfile>();
+    internal DbSet<CustomerStatusHistory> CustomerStatusHistory => Set<CustomerStatusHistory>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -35,5 +44,6 @@ public sealed class AuthDbContext(DbContextOptions<AuthDbContext> options) : Ide
             token.Property(entity => entity.Name).HasMaxLength(KeyLength);
         });
         RefreshTokenConfiguration.Configure(builder);
+        StaffEntityConfiguration.Configure(builder);
     }
 }

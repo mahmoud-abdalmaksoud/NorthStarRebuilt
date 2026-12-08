@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../NorthStar.Application.Common/NorthStar.Application.Common.csproj" />
+    <ProjectReference Include="../NorthStar.Application.Auth/NorthStar.Application.Auth.csproj" />
+    <ProjectReference Include="../NorthStar.Application.Catalog/NorthStar.Application.Catalog.csproj" />
+    <ProjectReference Include="../NorthStar.Application.Inventory/NorthStar.Application.Inventory.csproj" />
+    <ProjectReference Include="../NorthStar.Application.Orders/NorthStar.Application.Orders.csproj" />
+    <ProjectReference Include="../NorthStar.Application.Payments/NorthStar.Application.Payments.csproj" />
+    <ProjectReference Include="../NorthStar.Application.Wishlist/NorthStar.Application.Wishlist.csproj" />
+  </ItemGroup>
+</Project>

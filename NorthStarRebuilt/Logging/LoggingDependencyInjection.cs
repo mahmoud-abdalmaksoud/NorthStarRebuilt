@@ -13,12 +13,13 @@ internal static class LoggingDependencyInjection
     internal static IServiceCollection AddApplicationLogging(
         this IServiceCollection services,
         IConfiguration configuration,
-        IHostEnvironment environment,
-        string? connectionString)
+        IHostEnvironment environment)
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
         ArgumentNullException.ThrowIfNull(environment);
+
+        var connectionString = configuration.GetConnectionString("Catalog");
 
         services.AddHttpContextAccessor();
         services.AddScoped<CorrelationContext>();

@@ -11,6 +11,9 @@ public sealed class PaymentsDbContext(DbContextOptions<PaymentsDbContext> option
     public DbSet<Payment> Payments => Set<Payment>();
     public DbSet<ProcessedWebhookEvent> ProcessedWebhookEvents => Set<ProcessedWebhookEvent>();
     public DbSet<PaymentOutboxMessage> OutboxMessages => Set<PaymentOutboxMessage>();
+    public DbSet<PaymentTransaction> PaymentTransactions => Set<PaymentTransaction>();
+    public DbSet<RefundOperation> RefundOperations => Set<RefundOperation>();
+    public DbSet<ReconciliationCheckpoint> ReconciliationCheckpoints => Set<ReconciliationCheckpoint>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

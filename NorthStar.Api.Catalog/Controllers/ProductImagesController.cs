@@ -12,7 +12,7 @@ using NorthStar.Application.Catalog.Products.Queries;
 namespace NorthStar.Api.Catalog.Controllers;
 
 [Route("api/catalog/admin/products/{productId:guid}/images")]
-[Authorize(Policy = AuthPolicies.Admin)]
+[Authorize(Policy = AuthPolicies.CatalogManage)]
 public sealed class ProductImagesController(ISender sender) : CatalogController
 {
     [HttpPost]

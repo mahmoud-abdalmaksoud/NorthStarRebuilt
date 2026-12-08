@@ -150,13 +150,19 @@ public sealed class AuthApiTests
         await AssertErrorAsync(privateProfile, 403, "auth.forbidden");
         using var customerCatalog = await customer.GetAsync(AdminCatalog);
         await HttpContractTests.AssertProblem(customerCatalog, 403);
-        using var adminCatalog = await admin.GetAsync(AdminCatalog);
+        // Legacy customer-audience Admin token is rejected on admin routes; verified staff token is required.
+        using var legacyAdminCatalog = await admin.GetAsync(AdminCatalog);
+        await HttpContractTests.AssertProblem(legacyAdminCatalog, 403);
+
+        using var staffAdmin = factory.CreateClient();
+        SetBearer(staffAdmin, factory.IssueStaffToken(adminProfile.Id, "admin@example.test"));
+        using var adminCatalog = await staffAdmin.GetAsync(AdminCatalog);
         Assert.Equal(HttpStatusCode.OK, adminCatalog.StatusCode);
 
         var rolePath = $"{userPath}/roles";
         using var selfPromotion = await customer.PostAsJsonAsync(rolePath, new { role = AuthRoles.Admin });
         await HttpContractTests.AssertProblem(selfPromotion, 403);
-        using var grant = await admin.PostAsJsonAsync(rolePath, new { role = AuthRoles.Admin });
+        using var grant = await staffAdmin.PostAsJsonAsync(rolePath, new { role = AuthRoles.Admin });
         Assert.Equal(HttpStatusCode.OK, grant.StatusCode);
         using var oldSession = await visitor.PostAsJsonAsync("/api/auth/refresh", new { refreshToken = session.RefreshToken });
         await AssertErrorAsync(oldSession, 401, "auth.invalid_session");

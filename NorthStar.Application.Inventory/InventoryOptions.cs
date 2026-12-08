@@ -17,6 +17,7 @@ public sealed class InventoryOptions
     public int OutboxPollIntervalSeconds { get; init; } = DefaultOutboxPollIntervalSecondsValue;
     public int OutboxMaxRetryAttempts { get; init; } = DefaultOutboxMaxRetryAttemptsValue;
     public bool EnableBackgroundWorkers { get; init; } = true;
+    public bool UseAuthoritativeCatalogAvailability { get; init; } = false;
 
     public bool IsValid() =>
         DefaultLowStockThreshold >= 0 &&

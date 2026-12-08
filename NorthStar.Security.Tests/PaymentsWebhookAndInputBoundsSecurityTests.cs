@@ -53,7 +53,7 @@ public sealed class PaymentsWebhookAndInputBoundsSecurityTests
     {
         await using var factory = new SecurityTestApiFactory();
         using var customer = factory.CreateAuthenticatedClient("customer-page");
-        using var admin = factory.CreateAuthenticatedClient("admin-page", AuthRoles.Admin);
+        using var admin = factory.CreateStaffClient("admin-page", NorthStar.Application.Common.Security.StaffRoles.SuperAdmin);
 
         using var overflowOrders = await customer.GetAsync("/api/orders?page=2147483647&pageSize=100");
         Assert.Equal(HttpStatusCode.BadRequest, overflowOrders.StatusCode);

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
@@ -9,6 +10,9 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Hosting;
 using NorthStar.Application.Auth;
 using NorthStar.Application.Auth.Abstractions;
+using NorthStar.Application.Auth.Staff;
+using NorthStar.Application.Common.Auditing;
+using NorthStar.Application.Common.Security;
 using NorthStar.Application.Payments;
 using NorthStar.Application.Payments.Abstractions;
 using NorthStar.Infrastructure.Payments.Stripe;
@@ -25,11 +29,28 @@ internal sealed class PaymentsApiFactory(
     internal const string DefaultTestWebhookSecret = "whsec_test_integration_signing_secret_987654";
     internal const string JwtIssuer = "NorthStar.Test.Api";
     internal const string JwtAudience = "NorthStar.Test.Client";
+    internal const string StaffJwtAudience = "NorthStar.Test.Admin";
     internal string JwtSecretKey { get; } = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+
+    private readonly ConcurrentDictionary<Guid, StaffSessionValidationResult> _activeStaffSessions = new();
 
     internal StubbedOutboundStripeGateway? StubGateway { get; private set; }
 
-    internal HttpClient CreateAdminClient() => CreateRoleClient("payments-test-admin", AuthRoles.Admin);
+    internal HttpClient CreateAdminClient(params string[] roles)
+    {
+        var client = CreateClient();
+        var staffIssuer = Services.GetRequiredService<IStaffAccessTokenIssuer>();
+        var effectiveRoles = roles.Length == 0 ? [StaffRoles.SuperAdmin] : roles;
+        var sessionId = Guid.NewGuid();
+        var now = DateTimeOffset.UtcNow;
+        _activeStaffSessions[sessionId] = new StaffSessionValidationResult(
+            true, Guid.NewGuid(), "payments-test-admin", "Payments Admin", sessionId, 1, now, effectiveRoles,
+            StaffRolePermissions.ResolvePermissions(effectiveRoles));
+        var (token, _) = staffIssuer.Issue("payments-test-admin", "payments-test-admin@example.test", "Payments Admin", sessionId, 1, now, effectiveRoles);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        return client;
+    }
+
     internal HttpClient CreateCustomerClient(string userId) => CreateRoleClient(userId, AuthRoles.Customer);
 
     private HttpClient CreateRoleClient(string userId, string role)
@@ -57,9 +78,14 @@ internal sealed class PaymentsApiFactory(
                 ["ConnectionStrings:Catalog"] = connectionString,
                 [HostDefaults.EnvironmentKey] = environment,
                 ["Payments:Provider"] = PaymentsOptions.StripeProvider,
+                ["DatabaseLogging:Enabled"] = "false",
+                ["LogRetention:Enabled"] = "false",
+                ["Audit:EnableRetentionWorker"] = "false",
+                ["Auth:EnforceLiveCustomerSuspension"] = "false",
                 ["Payments:EnableBackgroundWorkers"] = "false",
                 ["Orders:EnableBackgroundWorkers"] = "false",
                 ["Inventory:EnableBackgroundWorkers"] = "false",
+                ["RefreshTokens:EnableCleanupWorker"] = "false",
                 ["Payments:Stripe:WebhookSecret"] = stripeWebhookSecret
             }));
         return base.CreateHost(builder);
@@ -75,16 +101,27 @@ internal sealed class PaymentsApiFactory(
                 ["Jwt:Audience"] = JwtAudience,
                 ["Jwt:SecretKey"] = JwtSecretKey,
                 ["Jwt:AccessTokenExpirationMinutes"] = "15",
+                ["StaffJwt:Audience"] = StaffJwtAudience,
                 ["Payments:Provider"] = PaymentsOptions.StripeProvider,
+                ["DatabaseLogging:Enabled"] = "false",
+                ["LogRetention:Enabled"] = "false",
+                ["Audit:EnableRetentionWorker"] = "false",
+                ["Auth:EnforceLiveCustomerSuspension"] = "false",
                 ["Payments:EnableBackgroundWorkers"] = "false",
                 ["Orders:EnableBackgroundWorkers"] = "false",
                 ["Inventory:EnableBackgroundWorkers"] = "false",
+                ["RefreshTokens:EnableCleanupWorker"] = "false",
                 ["Payments:Stripe:WebhookSecret"] = stripeWebhookSecret
             }));
 
-        if (useStubbedOutboundStripeCalls)
+        builder.ConfigureServices(services =>
         {
-            builder.ConfigureServices(services =>
+            services.RemoveAll<IStaffSessionValidator>();
+            services.AddScoped<IStaffSessionValidator>(_ => new StubStaffSessionValidator(_activeStaffSessions));
+            services.RemoveAll<IAuditWriter>();
+            services.AddScoped<IAuditWriter>(_ => NullAuditWriter.Instance);
+
+            if (useStubbedOutboundStripeCalls)
             {
                 services.RemoveAll<IPaymentGateway>();
                 services.AddSingleton<IPaymentGateway>(sp =>
@@ -95,7 +132,29 @@ internal sealed class PaymentsApiFactory(
                     StubGateway = new StubbedOutboundStripeGateway(realGateway, sp.GetRequiredService<TimeProvider>());
                     return StubGateway;
                 });
-            });
+            }
+        });
+    }
+
+    private sealed class StubStaffSessionValidator(
+        ConcurrentDictionary<Guid, StaffSessionValidationResult> sessions) : IStaffSessionValidator
+    {
+        public Task<StaffSessionValidationResult> ValidateAsync(
+            string userId,
+            Guid sessionId,
+            int permissionVersion,
+            bool isBackgroundPoll,
+            CancellationToken cancellationToken = default)
+        {
+            if (sessions.TryGetValue(sessionId, out var found) &&
+                string.Equals(found.UserId, userId, StringComparison.Ordinal) &&
+                found.PermissionVersion == permissionVersion)
+            {
+                return Task.FromResult(found);
+            }
+
+            return Task.FromResult(new StaffSessionValidationResult(
+                false, Guid.Empty, string.Empty, string.Empty, Guid.Empty, 0, DateTimeOffset.MinValue, [], [], "Session not active."));
         }
     }
 }

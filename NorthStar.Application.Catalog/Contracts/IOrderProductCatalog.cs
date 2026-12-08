@@ -2,7 +2,7 @@ namespace NorthStar.Application.Catalog.Contracts;
 
 /// <summary>
 /// Public read contract allowing the Orders module to retrieve authoritative product metadata,
-/// variant attributes, SKUs, and live pricing for checkout calculation and immutable order snapshots.
+/// variant attributes, SKUs, category attribution, and live pricing for checkout calculation and immutable order snapshots.
 /// </summary>
 public interface IOrderProductCatalog
 {
@@ -16,7 +16,9 @@ public sealed record OrderCatalogProduct(
     string Sku,
     string? ImageUrl,
     bool IsActive,
-    IReadOnlyList<OrderCatalogOffer> Offers);
+    IReadOnlyList<OrderCatalogOffer> Offers,
+    Guid? CategoryId = null,
+    string? CategoryName = null);
 
 public sealed record OrderCatalogOffer(
     Guid? VariantId,

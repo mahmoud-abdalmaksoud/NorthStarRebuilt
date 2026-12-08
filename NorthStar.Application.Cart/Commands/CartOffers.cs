@@ -9,7 +9,7 @@ internal static class CartOffers
         IReadOnlyDictionary<ProductStockKey, ProductStockAvailability> availability) =>
         offer.IsActive &&
         availability.TryGetValue(new ProductStockKey(productId, offer.VariantId), out var stock) &&
-        stock.TotalAvailable >= quantity;
+        stock.FulfillableAvailable >= quantity;
 
     internal static Result<CartProductOffer> Select(CartProduct product, Guid? variantId, bool selectAutomatically,
         IReadOnlyDictionary<ProductStockKey, ProductStockAvailability> availability)

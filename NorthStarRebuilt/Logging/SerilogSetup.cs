@@ -19,6 +19,18 @@ public static class SerilogSetup
 {
     private static int _selfLogInitialized;
 
+    public static void InitializeBootstrapLogger()
+    {
+        EnableSelfLog();
+        if (Log.Logger.GetType().Name == "SilentLogger")
+        {
+            Log.Logger = new LoggerConfiguration()
+                .MinimumLevel.Information()
+                .WriteTo.Console()
+                .CreateLogger();
+        }
+    }
+
     public static void EnableSelfLog()
     {
         if (Interlocked.Exchange(ref _selfLogInitialized, 1) == 1) return;

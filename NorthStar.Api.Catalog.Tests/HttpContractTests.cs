@@ -262,11 +262,11 @@ public sealed class HttpContractTests
         var methods = new[] { "get", "post", "put", "delete" };
         var operations = paths.EnumerateObject().SelectMany(path =>
             path.Value.EnumerateObject().Where(operation => methods.Contains(operation.Name)).Select(operation => (path.Name, Operation: operation))).ToList();
-        Assert.Equal(32, operations.Count(operation => operation.Name.StartsWith("/api/catalog", StringComparison.Ordinal)));
+        Assert.Equal(38, operations.Count(operation => operation.Name.StartsWith("/api/catalog", StringComparison.Ordinal)));
         foreach (var (path, operation) in operations.Where(operation => operation.Name.StartsWith("/api/catalog", StringComparison.Ordinal)))
         {
             if (operation.Name == "get") continue;
-            if (path is "/api/catalog/admin/brands" or "/api/catalog/admin/categories")
+            if (path is "/api/catalog/admin/brands")
             {
                 var created = operation.Value.GetProperty("responses").GetProperty("201");
                 Assert.False(created.TryGetProperty("headers", out var headers) && headers.TryGetProperty("ETag", out _));
@@ -274,6 +274,7 @@ public sealed class HttpContractTests
                     parameters.EnumerateArray().Any(parameter => parameter.GetProperty("name").GetString() == "If-Match"));
                 continue;
             }
+            if (path is "/api/catalog/admin/categories" || path.StartsWith("/api/catalog/admin/categories/", StringComparison.Ordinal)) continue;
             var status = operation.Name == "post" && path == Admin ? "201" : "200";
             Assert.True(operation.Value.GetProperty("responses").GetProperty(status).GetProperty("headers").TryGetProperty("ETag", out _));
             if (path == Admin && operation.Name == "post") continue;

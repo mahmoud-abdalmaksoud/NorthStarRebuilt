@@ -144,7 +144,7 @@ public sealed class AuthController(ISender sender) : ControllerBase
     public async Task<IActionResult> ResetPassword(ResetPasswordRequest request, CancellationToken cancellationToken) =>
         Respond(await sender.Send(new ResetPasswordCommand(request.Email, request.Code, request.NewPassword), cancellationToken));
 
-    [Authorize(Policy = AuthPolicies.Admin)]
+    [Authorize(Policy = AuthPolicies.StaffManage)]
     [HttpPost("users/{userId}/roles")]
     [RequestSizeLimit(CredentialRequestBodyLimitBytes)]
     [ProducesResponseType(StatusCodes.Status200OK)]

@@ -16,6 +16,7 @@ using NorthStar.Application.Payments.Commands;
 using NorthStar.Application.Payments.Contracts;
 using NorthStar.Application.Payments.Queries;
 using NorthStar.Domain.Orders.Enums;
+using NorthStar.Infrastructure.Auth;
 using NorthStar.Persistence.Cart;
 using NorthStar.Persistence.Catalog;
 using NorthStar.Persistence.Catalog.Tests;
@@ -371,6 +372,7 @@ public sealed class PaymentsSqlServerIntegrationTests
     private static async Task MigrateAllAsync(PaymentsApiFactory factory)
     {
         await using var scope = factory.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<AuthDbContext>().Database.MigrateAsync();
         await scope.ServiceProvider.GetRequiredService<CatalogDbContext>().Database.MigrateAsync();
         await scope.ServiceProvider.GetRequiredService<InventoryDbContext>().Database.MigrateAsync();
         await scope.ServiceProvider.GetRequiredService<CartDbContext>().Database.MigrateAsync();

@@ -1,4 +1,9 @@
 <Solution>
+  <Folder Name="/Admin/">
+    <Project Path="NorthStar.Api.Admin/NorthStar.Api.Admin.csproj" />
+    <Project Path="NorthStar.Application.Admin/NorthStar.Application.Admin.csproj" />
+    <Project Path="NorthStar.Infrastructure.Admin/NorthStar.Infrastructure.Admin.csproj" />
+  </Folder>
   <Folder Name="/Auth/">
     <Project Path="NorthStar.Api.Auth/NorthStar.Api.Auth.csproj" />
     <Project Path="NorthStar.Application.Auth/NorthStar.Application.Auth.csproj" />
@@ -40,6 +45,7 @@
     <Project Path="NorthStar.Persistence.Payments/NorthStar.Persistence.Payments.csproj" />
   </Folder>
   <Folder Name="/Tests/">
+    <Project Path="NorthStar.Admin.Tests/NorthStar.Admin.Tests.csproj" />
     <Project Path="NorthStar.Api.Catalog.Tests/NorthStar.Api.Catalog.Tests.csproj" />
     <Project Path="NorthStar.Application.Auth.Tests/NorthStar.Application.Auth.Tests.csproj" />
     <Project Path="NorthStar.Application.Cart.Tests/NorthStar.Application.Cart.Tests.csproj" />

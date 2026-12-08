@@ -111,7 +111,8 @@ internal sealed class RefundOrderPaymentCommandHandler(
     PaymentsCommandExecutor executor,
     IPaymentGateway paymentGateway,
     TimeProvider timeProvider,
-    ILogger<RefundOrderPaymentCommandHandler> logger)
+    ILogger<RefundOrderPaymentCommandHandler> logger,
+    IPaymentLedgerStore? ledgerStore = null)
     : IRequestHandler<RefundOrderPaymentCommand, Result<RefundedOrderPaymentDto>>
 {
     public async Task<Result<RefundedOrderPaymentDto>> Handle(
@@ -151,6 +152,29 @@ internal sealed class RefundOrderPaymentCommandHandler(
             return Result<RefundedOrderPaymentDto>.Failure(PaymentsErrors.PaymentAmountMismatch);
         }
 
+        // Step 1b: Persist durable RefundOperation BEFORE invoking Stripe outside DB transaction.
+        RefundOperationState? refundOp = null;
+        if (ledgerStore is not null)
+        {
+            refundOp = await ledgerStore.CreatePendingRefundOperationAsync(
+                snapshot.Id.Value,
+                snapshot.OrderId,
+                request.IdempotencyKey,
+                refundMoney.Amount,
+                refundMoney.Currency.Code,
+                request.Reason,
+                actorId: null,
+                traceId: System.Diagnostics.Activity.Current?.Id,
+                utcNow: timeProvider.GetUtcNow().UtcDateTime,
+                cancellationToken);
+
+            if (refundOp.Status == "Succeeded" && !string.IsNullOrWhiteSpace(refundOp.ProviderRefundId))
+            {
+                return Result<RefundedOrderPaymentDto>.Success(new RefundedOrderPaymentDto(
+                    snapshot.Id.Value, snapshot.Provider, refundOp.ProviderRefundId, "succeeded"));
+            }
+        }
+
         // Step 2: Issue refund with payment provider OUTSIDE DB transaction.
         Result<GatewayRefundResult> gatewayResult;
         try
@@ -169,24 +193,69 @@ internal sealed class RefundOrderPaymentCommandHandler(
         {
             logger.LogError(exception, "Provider refund threw an exception for payment {PaymentId}, order {OrderId}.",
                 snapshot.Id.Value, snapshot.OrderId);
+            if (ledgerStore is not null && refundOp is not null)
+            {
+                await ledgerStore.UpdateRefundOperationAsync(
+                    refundOp.Id, "Ambiguous", null, "payments.refund_ambiguous", exception.Message,
+                    timeProvider.GetUtcNow().UtcDateTime, CancellationToken.None);
+            }
             return Result<RefundedOrderPaymentDto>.Failure(PaymentsErrors.RefundFailed);
         }
 
         if (!gatewayResult.IsSuccess)
         {
+            var errCodes = string.Join(",", gatewayResult.Errors.Select(e => e.Code));
             logger.LogWarning("Provider refund failed for payment {PaymentId}, order {OrderId}. ErrorCodes={ErrorCodes}",
-                snapshot.Id.Value, snapshot.OrderId, string.Join(",", gatewayResult.Errors.Select(e => e.Code)));
+                snapshot.Id.Value, snapshot.OrderId, errCodes);
+            if (ledgerStore is not null && refundOp is not null)
+            {
+                await ledgerStore.UpdateRefundOperationAsync(
+                    refundOp.Id, "Failed", null, errCodes,
+                    string.Join("; ", gatewayResult.Errors.Select(e => e.Message)),
+                    timeProvider.GetUtcNow().UtcDateTime, CancellationToken.None);
+            }
             return Result<RefundedOrderPaymentDto>.Failure(PaymentsErrors.RefundFailed);
         }
 
         var refund = gatewayResult.Value;
+        if (ledgerStore is not null && refundOp is not null)
+        {
+            await ledgerStore.UpdateRefundOperationAsync(
+                refundOp.Id, "Succeeded", refund.RefundId, null, null,
+                timeProvider.GetUtcNow().UtcDateTime, cancellationToken);
+        }
 
-        // Step 3: Atomically transition Payment -> Refunded.
+        // Step 3: Atomically transition Payment -> Refunded and record ledger transaction.
         return await executor.ExecuteAsync(async ct =>
         {
+            var nowUtc = timeProvider.GetUtcNow().UtcDateTime;
             var payment = await paymentRepository.GetByIdForUpdateAsync(snapshot.Id, ct);
             if (payment is null)
                 return Result<RefundedOrderPaymentDto>.Failure(PaymentsErrors.PaymentNotFound);
+
+            if (ledgerStore is not null)
+            {
+                var refundTxId = $"ref-{refund.RefundId}";
+                if (!await ledgerStore.TransactionExistsAsync(refundTxId, ct))
+                {
+                    ledgerStore.StageTransaction(new PaymentTransactionWrite(
+                        payment.Id.Value,
+                        payment.OrderId,
+                        payment.CustomerId,
+                        TransactionType: "Refund",
+                        IsPrimaryPayment: true,
+                        Provider: payment.Provider,
+                        ProviderTransactionId: refundTxId,
+                        Amount: refundMoney.Amount,
+                        Currency: refundMoney.Currency.Code,
+                        IsPartialRefund: refundMoney.Amount < payment.Amount.Amount,
+                        IsExternallyInitiated: false,
+                        IsLiveMode: false,
+                        Reason: request.Reason,
+                        ProviderOccurredAtUtc: nowUtc,
+                        RecordedAtUtc: nowUtc));
+                }
+            }
 
             if (payment.Status == PaymentStatus.Refunded)
             {
@@ -194,7 +263,7 @@ internal sealed class RefundOrderPaymentCommandHandler(
                     payment.Id.Value, payment.Provider, payment.ExternalRefundId ?? refund.RefundId, refund.Status));
             }
 
-            payment.MarkRefunded(refund.RefundId, request.Reason, timeProvider.GetUtcNow().UtcDateTime);
+            payment.MarkRefunded(refund.RefundId, request.Reason, nowUtc);
             return Result<RefundedOrderPaymentDto>.Success(new RefundedOrderPaymentDto(
                 payment.Id.Value, payment.Provider, refund.RefundId, refund.Status));
         }, cancellationToken);

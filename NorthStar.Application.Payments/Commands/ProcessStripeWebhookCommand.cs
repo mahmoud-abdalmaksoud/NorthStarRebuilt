@@ -36,7 +36,8 @@ internal sealed class ProcessStripeWebhookCommandHandler(
     PaymentsCommandExecutor executor,
     TimeProvider timeProvider,
     ILogger<ProcessStripeWebhookCommandHandler> logger,
-    IPaymentsOutboxTrigger? outboxTrigger = null)
+    IPaymentsOutboxTrigger? outboxTrigger = null,
+    IPaymentLedgerStore? ledgerStore = null)
     : IRequestHandler<ProcessStripeWebhookCommand, Result<StripeWebhookResultDto>>
 {
     public async Task<Result<StripeWebhookResultDto>> Handle(
@@ -100,7 +101,7 @@ internal sealed class ProcessStripeWebhookCommandHandler(
                     Duplicate: false, Processed: false, Note: "No matching local payment record found."));
             }
 
-            var transition = ApplyEventToPayment(payment, evt, processedAt);
+            var transition = await ApplyEventToPaymentAsync(payment, evt, processedAt, ct);
             if (!transition.IsSuccess)
                 return Result<StripeWebhookResultDto>.Failure(transition.Errors);
 
@@ -189,23 +190,23 @@ internal sealed class ProcessStripeWebhookCommandHandler(
     private sealed record TransitionOutcome(bool Processed, string? Note, LatePaymentRefundRequest? LateRefund = null);
     private sealed record LatePaymentRefundRequest(Guid PaymentId, Guid OrderId, string PaymentIntentId, Money PaidMoney, string Reason);
 
-    private static Result<TransitionOutcome> ApplyEventToPayment(
-        Payment payment, VerifiedWebhookEvent evt, DateTime processedAt)
+    private async Task<Result<TransitionOutcome>> ApplyEventToPaymentAsync(
+        Payment payment, VerifiedWebhookEvent evt, DateTime processedAt, CancellationToken ct)
     {
         return evt.Kind switch
         {
-            WebhookEventKind.CheckoutSessionCompleted => ApplyCheckoutSessionCompleted(payment, evt, processedAt),
-            WebhookEventKind.CheckoutSessionAsyncPaymentSucceeded => ApplyPaymentSucceeded(payment, evt, processedAt),
+            WebhookEventKind.CheckoutSessionCompleted => await ApplyCheckoutSessionCompletedAsync(payment, evt, processedAt, ct),
+            WebhookEventKind.CheckoutSessionAsyncPaymentSucceeded => await ApplyPaymentSucceededAsync(payment, evt, processedAt, ct),
             WebhookEventKind.CheckoutSessionAsyncPaymentFailed => ApplyPaymentFailed(payment, evt, processedAt),
             WebhookEventKind.CheckoutSessionExpired => ApplySessionExpired(payment, processedAt),
             WebhookEventKind.PaymentIntentPaymentFailed => ApplyPaymentIntentFailed(payment, evt, processedAt),
-            WebhookEventKind.ChargeRefunded => ApplyChargeRefunded(payment, evt, processedAt),
+            WebhookEventKind.ChargeRefunded => await ApplyChargeRefundedAsync(payment, evt, processedAt, ct),
             _ => Result<TransitionOutcome>.Success(new TransitionOutcome(false, $"Ignored event '{evt.RawEventType}'."))
         };
     }
 
-    private static Result<TransitionOutcome> ApplyCheckoutSessionCompleted(
-        Payment payment, VerifiedWebhookEvent evt, DateTime processedAt)
+    private async Task<Result<TransitionOutcome>> ApplyCheckoutSessionCompletedAsync(
+        Payment payment, VerifiedWebhookEvent evt, DateTime processedAt, CancellationToken ct)
     {
         // Stripe best practice: fail closed on payment_status. Only explicit "paid" fulfills; "unpaid" moves to Processing.
         if (string.Equals(evt.SessionPaymentStatus, "unpaid", StringComparison.OrdinalIgnoreCase))
@@ -225,23 +226,75 @@ internal sealed class ProcessStripeWebhookCommandHandler(
                 $"Ignored checkout completion with non-paid payment_status '{evt.SessionPaymentStatus ?? "null"}'."));
         }
 
-        return ApplyPaymentSucceeded(payment, evt, processedAt);
+        return await ApplyPaymentSucceededAsync(payment, evt, processedAt, ct);
     }
 
-    private static Result<TransitionOutcome> ApplyPaymentSucceeded(
-        Payment payment, VerifiedWebhookEvent evt, DateTime processedAt)
+    private async Task<Result<TransitionOutcome>> ApplyPaymentSucceededAsync(
+        Payment payment, VerifiedWebhookEvent evt, DateTime processedAt, CancellationToken ct)
     {
         if (payment.Status is PaymentStatus.Succeeded or PaymentStatus.Refunded)
+        {
+            // Detect duplicate capture on a distinct PaymentIntentId for an already-settled order!
+            if (ledgerStore is not null &&
+                !string.IsNullOrWhiteSpace(evt.ExternalPaymentIntentId) &&
+                !string.Equals(evt.ExternalPaymentIntentId, payment.ExternalPaymentIntentId, StringComparison.Ordinal))
+            {
+                var dupTxId = $"dup-cap-{evt.ExternalPaymentIntentId}";
+                if (!await ledgerStore.TransactionExistsAsync(dupTxId, ct))
+                {
+                    ledgerStore.StageTransaction(new PaymentTransactionWrite(
+                        payment.Id.Value,
+                        payment.OrderId,
+                        payment.CustomerId,
+                        TransactionType: "DuplicateCapture",
+                        IsPrimaryPayment: false,
+                        Provider: evt.Provider,
+                        ProviderTransactionId: dupTxId,
+                        Amount: evt.Amount ?? payment.Amount.Amount,
+                        Currency: (evt.Currency ?? payment.Currency.Code).ToUpperInvariant(),
+                        IsPartialRefund: false,
+                        IsExternallyInitiated: true,
+                        IsLiveMode: false,
+                        Reason: $"Duplicate capture received on alternate PaymentIntent '{evt.ExternalPaymentIntentId}'.",
+                        ProviderOccurredAtUtc: processedAt,
+                        RecordedAtUtc: processedAt));
+                }
+            }
             return Result<TransitionOutcome>.Success(new TransitionOutcome(false, "Payment is already settled."));
+        }
 
         if (!TryValidateMoney(evt, payment, out var paidMoney))
             return Result<TransitionOutcome>.Failure(PaymentsErrors.PaymentAmountMismatch);
 
-        // Out-of-order late capture after cancellation/expiry/failure: keep local terminal status AND trigger an automatic refund.
+        // Out-of-order late capture after cancellation/expiry/failure: keep local terminal status, log LateCapture in ledger, AND trigger an automatic refund.
         if (payment.Status is PaymentStatus.Cancelled or PaymentStatus.Expired or PaymentStatus.Failed)
         {
             var paymentIntentId = evt.ExternalPaymentIntentId ?? payment.ExternalPaymentIntentId;
             var reason = $"Late payment capture arrived after payment entered terminal status '{payment.Status}'.";
+            if (ledgerStore is not null)
+            {
+                var lateTxId = $"late-cap-{paymentIntentId ?? evt.ProviderEventId}";
+                if (!await ledgerStore.TransactionExistsAsync(lateTxId, ct))
+                {
+                    ledgerStore.StageTransaction(new PaymentTransactionWrite(
+                        payment.Id.Value,
+                        payment.OrderId,
+                        payment.CustomerId,
+                        TransactionType: "LateCapture",
+                        IsPrimaryPayment: false,
+                        Provider: evt.Provider,
+                        ProviderTransactionId: lateTxId,
+                        Amount: paidMoney.Amount,
+                        Currency: paidMoney.Currency.Code,
+                        IsPartialRefund: false,
+                        IsExternallyInitiated: true,
+                        IsLiveMode: false,
+                        Reason: reason,
+                        ProviderOccurredAtUtc: processedAt,
+                        RecordedAtUtc: processedAt));
+                }
+            }
+
             var lateRefund = !string.IsNullOrWhiteSpace(paymentIntentId)
                 ? new LatePaymentRefundRequest(payment.Id.Value, payment.OrderId, paymentIntentId, paidMoney, reason)
                 : null;
@@ -255,6 +308,31 @@ internal sealed class ProcessStripeWebhookCommandHandler(
         }
 
         var transitioned = payment.MarkSucceeded(evt.ExternalPaymentIntentId, paidMoney, processedAt);
+        if (transitioned && ledgerStore is not null)
+        {
+            var captureTxId = !string.IsNullOrWhiteSpace(evt.ExternalPaymentIntentId)
+                ? $"cap-{evt.ExternalPaymentIntentId}"
+                : $"cap-{evt.ProviderEventId}";
+            if (!await ledgerStore.TransactionExistsAsync(captureTxId, ct))
+            {
+                ledgerStore.StageTransaction(new PaymentTransactionWrite(
+                    payment.Id.Value,
+                    payment.OrderId,
+                    payment.CustomerId,
+                    TransactionType: "Capture",
+                    IsPrimaryPayment: true,
+                    Provider: evt.Provider,
+                    ProviderTransactionId: captureTxId,
+                    Amount: paidMoney.Amount,
+                    Currency: paidMoney.Currency.Code,
+                    IsPartialRefund: false,
+                    IsExternallyInitiated: false,
+                    IsLiveMode: false,
+                    Reason: null,
+                    ProviderOccurredAtUtc: processedAt,
+                    RecordedAtUtc: processedAt));
+            }
+        }
         return Result<TransitionOutcome>.Success(new TransitionOutcome(
             transitioned, transitioned ? "Payment confirmed." : "Payment already confirmed."));
     }
@@ -315,30 +393,68 @@ internal sealed class ProcessStripeWebhookCommandHandler(
             transitioned, transitioned ? "Payment marked failed." : "Payment already closed."));
     }
 
-    private static Result<TransitionOutcome> ApplyChargeRefunded(
-        Payment payment, VerifiedWebhookEvent evt, DateTime processedAt)
+    private async Task<Result<TransitionOutcome>> ApplyChargeRefundedAsync(
+        Payment payment, VerifiedWebhookEvent evt, DateTime processedAt, CancellationToken ct)
     {
-        if (payment.Status == PaymentStatus.Refunded)
-            return Result<TransitionOutcome>.Success(new TransitionOutcome(false, "Payment is already refunded."));
-
-        if (payment.Status != PaymentStatus.Succeeded)
-            return Result<TransitionOutcome>.Success(new TransitionOutcome(false, $"Ignored refund event for payment in status '{payment.Status}'."));
-
-        // Do not mark the entire Payment/Order as fully Refunded on a partial refund.
-        if (evt.IsFullRefund == false ||
-            (evt.Amount.HasValue && evt.Amount.Value < payment.Amount.Amount))
-        {
-            return Result<TransitionOutcome>.Success(new TransitionOutcome(
-                false,
-                "Partial refund received; payment and order remain active until fully refunded."));
-        }
-
         var refundId = string.IsNullOrWhiteSpace(evt.ExternalRefundId)
             ? $"stripe-evt-{evt.ProviderEventId}"
             : evt.ExternalRefundId;
         var reason = string.IsNullOrWhiteSpace(evt.FailureReason)
             ? "Refund confirmed by Stripe webhook."
             : evt.FailureReason.Trim();
+        var isPartial = evt.IsFullRefund == false ||
+                        (evt.Amount.HasValue && evt.Amount.Value < payment.Amount.Amount);
+        var isPrimaryIntent = string.IsNullOrWhiteSpace(evt.ExternalPaymentIntentId) ||
+                              string.IsNullOrWhiteSpace(payment.ExternalPaymentIntentId) ||
+                              string.Equals(evt.ExternalPaymentIntentId, payment.ExternalPaymentIntentId, StringComparison.Ordinal);
+
+        // Record EVERY confirmed refund (full, partial, external, or late-capture refund) in the payment ledger idempotently!
+        if (ledgerStore is not null)
+        {
+            var refundTxId = $"ref-{refundId}";
+            if (!await ledgerStore.TransactionExistsAsync(refundTxId, ct))
+            {
+                var isLocalOp = await ledgerStore.HasLocalRefundOperationForRefundIdAsync(refundId, ct);
+                ledgerStore.StageTransaction(new PaymentTransactionWrite(
+                    payment.Id.Value,
+                    payment.OrderId,
+                    payment.CustomerId,
+                    TransactionType: "Refund",
+                    IsPrimaryPayment: isPrimaryIntent && payment.Status is PaymentStatus.Succeeded or PaymentStatus.Refunded,
+                    Provider: evt.Provider,
+                    ProviderTransactionId: refundTxId,
+                    Amount: evt.Amount.HasValue && evt.Amount.Value > 0m ? evt.Amount.Value : payment.Amount.Amount,
+                    Currency: (evt.Currency ?? payment.Currency.Code).ToUpperInvariant(),
+                    IsPartialRefund: isPartial,
+                    IsExternallyInitiated: !isLocalOp,
+                    IsLiveMode: false,
+                    Reason: reason,
+                    ProviderOccurredAtUtc: processedAt,
+                    RecordedAtUtc: processedAt));
+            }
+        }
+
+        // Refunding a duplicate/late charge MUST NOT transition the primary payment/order to Refunded!
+        if (!isPrimaryIntent)
+        {
+            return Result<TransitionOutcome>.Success(new TransitionOutcome(
+                false,
+                "Recorded refund for non-primary/duplicate payment intent without altering primary order status."));
+        }
+
+        if (payment.Status == PaymentStatus.Refunded)
+            return Result<TransitionOutcome>.Success(new TransitionOutcome(false, "Payment is already refunded."));
+
+        if (payment.Status != PaymentStatus.Succeeded)
+            return Result<TransitionOutcome>.Success(new TransitionOutcome(false, $"Ignored refund event for payment in status '{payment.Status}'."));
+
+        // Do not mark the entire Payment/Order as fully Refunded on a partial refund (still recorded in ledger above!).
+        if (isPartial)
+        {
+            return Result<TransitionOutcome>.Success(new TransitionOutcome(
+                false,
+                "Partial refund recorded in ledger; payment and order remain active until fully refunded."));
+        }
 
         var transitioned = payment.MarkRefunded(refundId, reason, processedAt);
         return Result<TransitionOutcome>.Success(new TransitionOutcome(

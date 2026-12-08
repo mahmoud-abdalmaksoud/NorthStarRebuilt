@@ -1,0 +1,198 @@
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Security.Cryptography;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Data.SqlClient;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Hosting;
+using NorthStar.Application.Auth.Staff;
+using NorthStar.Application.Common.Security;
+using NorthStar.Infrastructure.Admin.Auditing;
+using NorthStar.Infrastructure.Auth;
+using NorthStar.Infrastructure.Auth.Staff;
+using NorthStar.Persistence.Cart;
+using NorthStar.Persistence.Catalog;
+using NorthStar.Persistence.Inventory;
+using NorthStar.Persistence.Orders;
+using NorthStar.Persistence.Payments;
+using NorthStar.Persistence.Wishlist;
+using NorthStarRebuilt;
+
+namespace NorthStar.Admin.Tests;
+
+internal sealed class MutableTimeProvider(DateTimeOffset initialUtc) : TimeProvider
+{
+    private DateTimeOffset _now = initialUtc;
+    public override DateTimeOffset GetUtcNow() => _now;
+    public void Advance(TimeSpan delta) => _now = _now.Add(delta);
+    public void SetUtcNow(DateTimeOffset utcNow) => _now = utcNow;
+}
+
+internal sealed class AdminApiTestFactory : WebApplicationFactory<Program>
+{
+    private const string DatabasePrefix = "NorthStarAdminTests_";
+    private readonly string _databaseName = DatabasePrefix + Guid.NewGuid().ToString("N");
+    private readonly string _masterConnectionString;
+    private readonly string _connectionString;
+    private bool _ownsDatabase;
+
+    internal const string JwtIssuer = "NorthStar.AdminTest.Api";
+    internal const string CustomerAudience = "NorthStar.AdminTest.Client";
+    internal const string StaffAudience = "NorthStar.AdminTest.Admin";
+
+    internal string JwtSecretKey { get; } = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
+    internal MutableTimeProvider Clock { get; } = new(new DateTimeOffset(2026, 12, 6, 12, 0, 0, TimeSpan.Zero));
+    internal string ConnectionString => _connectionString;
+
+    internal AdminApiTestFactory()
+    {
+        var supplied = Environment.GetEnvironmentVariable("NORTHSTAR_TEST_SQLSERVER");
+        var defaultConn = "Server=(localdb)\\TestDB;Database=master;Integrated Security=True;TrustServerCertificate=True;Connect Timeout=60";
+        var builder = new SqlConnectionStringBuilder(string.IsNullOrWhiteSpace(supplied) ? defaultConn : supplied);
+        builder.InitialCatalog = "master";
+        _masterConnectionString = builder.ConnectionString;
+        builder.InitialCatalog = _databaseName;
+        _connectionString = builder.ConnectionString;
+    }
+
+    internal async Task InitializeDatabaseAsync()
+    {
+        await using (var conn = new SqlConnection(_masterConnectionString))
+        {
+            await conn.OpenAsync();
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandTimeout = 120;
+            cmd.CommandText = $"CREATE DATABASE [{_databaseName}]";
+            await cmd.ExecuteNonQueryAsync();
+            _ownsDatabase = true;
+        }
+
+        await using var scope = Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<AuthDbContext>().Database.MigrateAsync();
+        await scope.ServiceProvider.GetRequiredService<AuditDbContext>().Database.MigrateAsync();
+        await scope.ServiceProvider.GetRequiredService<CatalogDbContext>().Database.MigrateAsync();
+        await scope.ServiceProvider.GetRequiredService<InventoryDbContext>().Database.MigrateAsync();
+        await scope.ServiceProvider.GetRequiredService<CartDbContext>().Database.MigrateAsync();
+        await scope.ServiceProvider.GetRequiredService<WishlistDbContext>().Database.MigrateAsync();
+        await scope.ServiceProvider.GetRequiredService<PaymentsDbContext>().Database.MigrateAsync();
+        await scope.ServiceProvider.GetRequiredService<OrdersDbContext>().Database.MigrateAsync();
+
+        var provisioning = scope.ServiceProvider.GetRequiredService<AuthProvisioning>();
+        await provisioning.ProvisionRolesAsync(CancellationToken.None);
+    }
+
+    internal async Task<(HttpClient Client, StaffPublicAuthResponse Session, string TotpSecret, CookieContainer Cookies)>
+        CreateAuthenticatedStaffClientAsync(
+            string email,
+            string displayName,
+            params string[] roles)
+    {
+        var totpSecret = TotpService.GenerateBase32Secret();
+        const string password = "Staff-Password-123!@#";
+
+        await using (var scope = Services.CreateAsyncScope())
+        {
+            var provisioning = scope.ServiceProvider.GetRequiredService<AuthProvisioning>();
+            await provisioning.ProvisionStaffAsync(
+                email,
+                password,
+                displayName,
+                roles.Length == 0 ? [StaffRoles.SuperAdmin] : roles,
+                totpSecret,
+                CancellationToken.None);
+        }
+
+        var cookies = new CookieContainer();
+        var client = CreateClient(new WebApplicationFactoryClientOptions
+        {
+            AllowAutoRedirect = false,
+            HandleCookies = false
+        });
+
+        using var loginRes = await client.PostAsJsonAsync("/api/admin/auth/login", new { email, password });
+        loginRes.EnsureSuccessStatusCode();
+        var challenge = (await loginRes.Content.ReadFromJsonAsync<StaffLoginChallengeDto>())!;
+
+        var code = TotpService.ComputeCode(totpSecret, Clock.GetUtcNow());
+        using var verifyRes = await client.PostAsJsonAsync("/api/admin/auth/mfa/verify", new { challengeId = challenge.ChallengeId, code });
+        verifyRes.EnsureSuccessStatusCode();
+        CaptureCookies(verifyRes, client.BaseAddress!, cookies);
+        var auth = (await verifyRes.Content.ReadFromJsonAsync<StaffPublicAuthResponse>())!;
+
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", auth.AccessToken);
+        return (client, auth, totpSecret, cookies);
+    }
+
+    internal static void CaptureCookies(HttpResponseMessage response, Uri baseUri, CookieContainer container)
+    {
+        if (!response.Headers.TryGetValues("Set-Cookie", out var setCookies))
+            return;
+        foreach (var header in setCookies)
+            container.SetCookies(baseUri, header);
+    }
+
+    protected override IHost CreateHost(IHostBuilder builder)
+    {
+        builder.ConfigureHostConfiguration(config => config.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["ConnectionStrings:Catalog"] = _connectionString,
+            ["DatabaseLogging:Enabled"] = "false",
+            ["LogRetention:Enabled"] = "false",
+            ["Audit:EnableRetentionWorker"] = "false",
+            ["Payments:EnableBackgroundWorkers"] = "false",
+            ["Orders:EnableBackgroundWorkers"] = "false",
+            ["Inventory:EnableBackgroundWorkers"] = "false",
+            ["RefreshTokens:EnableCleanupWorker"] = "false"
+        }));
+        return base.CreateHost(builder);
+    }
+
+    protected override void ConfigureWebHost(IWebHostBuilder builder)
+    {
+        builder.UseEnvironment("Development");
+        builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["ConnectionStrings:Catalog"] = _connectionString,
+            ["Jwt:Issuer"] = JwtIssuer,
+            ["Jwt:Audience"] = CustomerAudience,
+            ["Jwt:SecretKey"] = JwtSecretKey,
+            ["Jwt:AccessTokenExpirationMinutes"] = "15",
+            ["StaffJwt:Audience"] = StaffAudience,
+            ["StaffJwt:AccessTokenExpirationMinutes"] = "10",
+            ["StaffJwt:IdleTimeoutMinutes"] = "30",
+            ["StaffJwt:AbsoluteTimeoutHours"] = "8",
+            ["StaffJwt:FreshMfaWindowMinutes"] = "5",
+            ["StaffJwt:RequireMfa"] = "true",
+            ["DatabaseLogging:Enabled"] = "false",
+            ["LogRetention:Enabled"] = "false",
+            ["Audit:EnableRetentionWorker"] = "false",
+            ["Payments:EnableBackgroundWorkers"] = "false",
+            ["Orders:EnableBackgroundWorkers"] = "false",
+            ["Inventory:EnableBackgroundWorkers"] = "false",
+            ["RefreshTokens:EnableCleanupWorker"] = "false",
+            ["Security:RateLimiting:CredentialPermitsPerMinute"] = "500"
+        }));
+        builder.ConfigureServices(services =>
+        {
+            services.Replace(ServiceDescriptor.Singleton<TimeProvider>(Clock));
+        });
+    }
+
+    public override async ValueTask DisposeAsync()
+    {
+        await base.DisposeAsync();
+        if (!_ownsDatabase) return;
+        await using var conn = new SqlConnection(_masterConnectionString);
+        await conn.OpenAsync();
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandTimeout = 120;
+        cmd.CommandText = $"ALTER DATABASE [{_databaseName}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP DATABASE [{_databaseName}]";
+        await cmd.ExecuteNonQueryAsync();
+        _ownsDatabase = false;
+    }
+}

@@ -13,6 +13,12 @@ public sealed class OrdersDbContext(DbContextOptions<OrdersDbContext> options) :
     public DbSet<CheckoutIdempotencyRecord> CheckoutIdempotencyRecords => Set<CheckoutIdempotencyRecord>();
     public DbSet<ProcessedPaymentEvent> ProcessedPaymentEvents => Set<ProcessedPaymentEvent>();
     public DbSet<OrderOutboxMessage> OutboxMessages => Set<OrderOutboxMessage>();
+    public DbSet<OrderShipment> OrderShipments => Set<OrderShipment>();
+    public DbSet<OrderNote> OrderNotes => Set<OrderNote>();
+    public DbSet<OrderTimelineEvent> OrderTimelineEvents => Set<OrderTimelineEvent>();
+    public DbSet<OrderReturn> OrderReturns => Set<OrderReturn>();
+    public DbSet<OrderReturnItem> OrderReturnItems => Set<OrderReturnItem>();
+    public DbSet<OrderPendingFollowUp> OrderPendingFollowUps => Set<OrderPendingFollowUp>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

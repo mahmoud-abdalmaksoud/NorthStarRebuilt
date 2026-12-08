@@ -14,7 +14,9 @@ namespace NorthStar.Api.Orders.Controllers;
 public abstract class OrdersControllerBase : ControllerBase
 {
     protected string CurrentUserId => User.FindFirstValue(AuthPolicies.SubjectClaim)!;
-    protected bool IsAdmin => User.IsInRole(AuthPolicies.AdminRole);
+    protected bool IsAdmin =>
+        User.HasClaim(AuthPolicies.TokenUseClaim, AuthPolicies.StaffTokenUseValue) &&
+        User.HasClaim(AuthPolicies.PermissionClaim, NorthStar.Application.Common.Security.AdminPermissions.OrdersRead);
 
     protected IActionResult Respond<T>(Result<T> result) =>
         result.IsSuccess ? Ok(result.Value) : ApiHttpErrors.FromApplication(HttpContext, result.Errors);

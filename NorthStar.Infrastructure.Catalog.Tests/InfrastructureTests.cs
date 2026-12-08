@@ -47,7 +47,9 @@ public sealed class InfrastructureTests
         Assert.NotNull(first.ServiceProvider.GetRequiredService<ICatalogUnitOfWork>());
         Assert.Equal(ConnectionState.Closed, database.Database.GetDbConnection().State);
         Assert.Equal(typeof(DependencyInjection).Assembly, database.GetService<IMigrationsAssembly>().Assembly);
-        Assert.Single(database.Database.GetMigrations());
+        Assert.Collection(database.Database.GetMigrations(),
+            migration => Assert.EndsWith("_InitialCatalog", migration, StringComparison.Ordinal),
+            migration => Assert.EndsWith("_ExtendCategoryLifecycle", migration, StringComparison.Ordinal));
         Assert.False(database.Database.HasPendingModelChanges());
     }
 

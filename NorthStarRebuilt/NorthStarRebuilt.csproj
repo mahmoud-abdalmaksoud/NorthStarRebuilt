@@ -18,6 +18,7 @@
     <PackageReference Include="Serilog.Settings.Configuration" Version="11.0.0" />
     <PackageReference Include="Serilog.Sinks.Console" Version="6.1.1" />
     <PackageReference Include="Serilog.Sinks.MSSqlServer" Version="10.0.1" />
+    <ProjectReference Include="../NorthStar.Api.Admin/NorthStar.Api.Admin.csproj" />
     <ProjectReference Include="../NorthStar.Api.Auth/NorthStar.Api.Auth.csproj" />
     <ProjectReference Include="../NorthStar.Api.Cart/NorthStar.Api.Cart.csproj" />
     <ProjectReference Include="../NorthStar.Api.Catalog/NorthStar.Api.Catalog.csproj" />
@@ -25,6 +26,7 @@
     <ProjectReference Include="../NorthStar.Api.Orders/NorthStar.Api.Orders.csproj" />
     <ProjectReference Include="../NorthStar.Api.Payments/NorthStar.Api.Payments.csproj" />
     <ProjectReference Include="../NorthStar.Api.Wishlist/NorthStar.Api.Wishlist.csproj" />
+    <ProjectReference Include="../NorthStar.Infrastructure.Admin/NorthStar.Infrastructure.Admin.csproj" />
     <ProjectReference Include="../NorthStar.Infrastructure.Auth/NorthStar.Infrastructure.Auth.csproj" />
     <ProjectReference Include="../NorthStar.Infrastructure.Cart/NorthStar.Infrastructure.Cart.csproj" />
     <ProjectReference Include="../NorthStar.Infrastructure.Catalog/NorthStar.Infrastructure.Catalog.csproj" />

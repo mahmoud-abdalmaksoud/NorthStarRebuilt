@@ -64,8 +64,11 @@ public sealed class MigrationTests
         // exercise the manual history-only adoption procedure documented for operators.
         var history = database.GetService<IHistoryRepository>();
         await database.Database.ExecuteSqlRawAsync(history.GetCreateIfNotExistsScript());
-        var baseline = new HistoryRow(Assert.Single(database.Database.GetMigrations()), "10.0.14");
-        await database.Database.ExecuteSqlRawAsync(history.GetInsertScript(baseline));
+        foreach (var migration in database.Database.GetMigrations())
+        {
+            var baseline = new HistoryRow(migration, "10.0.14");
+            await database.Database.ExecuteSqlRawAsync(history.GetInsertScript(baseline));
+        }
         await database.Database.MigrateAsync();
         database.ChangeTracker.Clear();
         Assert.Equal(product.Id, (await database.Products.SingleAsync()).Id);

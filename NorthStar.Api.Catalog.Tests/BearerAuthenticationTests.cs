@@ -42,8 +42,14 @@ public sealed class BearerAuthenticationTests
         using var forbidden = await GetBearerAsync(client, AdminPath, customer.Token);
         await HttpContractTests.AssertProblem(forbidden, 403);
 
-        var admin = issuer.Issue(UserId, Email, [AuthRoles.Admin]);
-        using var allowed = await GetBearerAsync(client, AdminPath, admin.Token);
+        // Legacy customer-audience tokens carrying Admin role must be rejected on admin routes.
+        var legacyAdmin = issuer.Issue(UserId, Email, [AuthRoles.Admin]);
+        using var legacyRejected = await GetBearerAsync(client, AdminPath, legacyAdmin.Token);
+        await HttpContractTests.AssertProblem(legacyRejected, 403);
+
+        // Verified staff tokens with appropriate permissions are allowed.
+        var staffToken = factory.IssueStaffToken(UserId, Email);
+        using var allowed = await GetBearerAsync(client, AdminPath, staffToken);
         Assert.Equal(HttpStatusCode.OK, allowed.StatusCode);
     }
 

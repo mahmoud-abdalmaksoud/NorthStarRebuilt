@@ -439,6 +439,10 @@ public sealed class SerilogSqlServerIntegrationTests
                 ["DatabaseLogging:BatchPeriodSeconds"] = "1",
                 ["DatabaseLogging:EagerlyEmitFirstEvent"] = "true",
                 ["LogRetention:Enabled"] = "false",
+                ["Audit:EnableRetentionWorker"] = "false",
+                ["Auth:EnforceLiveCustomerSuspension"] = "false",
+                ["Payments:EnableBackgroundWorkers"] = "false",
+                ["RefreshTokens:EnableCleanupWorker"] = "false",
                 ["Inventory:EnableBackgroundWorkers"] = "false",
                 ["Orders:EnableBackgroundWorkers"] = "false"
             }));

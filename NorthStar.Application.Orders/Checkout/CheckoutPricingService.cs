@@ -121,7 +121,9 @@ internal sealed class CheckoutPricingService(
                     offer.VariantSku,
                     offer.Size,
                     offer.Color,
-                    product.ImageUrl);
+                    product.ImageUrl,
+                    product.CategoryId,
+                    product.CategoryName);
 
                 drafts.Add(new OrderItemDraft(snapshot, authoritativePrice, cartItem.Quantity));
             }

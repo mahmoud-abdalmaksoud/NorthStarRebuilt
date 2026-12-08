@@ -7,12 +7,14 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using NorthStar.Application.Auth;
 using NorthStar.Application.Auth.Abstractions;
+using NorthStar.Application.Auth.Staff;
 using NorthStar.Application.Common;
+using NorthStar.Infrastructure.Auth.Staff;
 
 namespace NorthStar.Infrastructure.Auth;
 
 internal sealed class IdentityAccounts(AuthDbContext database, UserManager<IdentityUser> users,
-    RoleManager<IdentityRole> roles, SignInManager<IdentityUser> signIn) : IAuthAccounts
+    RoleManager<IdentityRole> roles, SignInManager<IdentityUser> signIn, TimeProvider timeProvider) : IAuthAccounts
 {
     private static readonly IdentityUser UnknownUser = new();
     private static readonly ConditionalWeakTable<IPasswordHasher<IdentityUser>, string> DummyHashes = new();
@@ -25,7 +27,11 @@ internal sealed class IdentityAccounts(AuthDbContext database, UserManager<Ident
 
         var user = IdentityAccountCreation.NewUser(email);
         var result = await IdentityAccountCreation.CreateWithRoleAsync(database, users, user, password, AuthRoles.Customer, cancellationToken);
-        if (result.Succeeded) return Result<AuthUser>.Success(new AuthUser(user.Id, email, [AuthRoles.Customer]));
+        if (result.Succeeded)
+        {
+            await EnsureCustomerProfileAsync(user.Id, fullName: null, timeProvider.GetUtcNow(), cancellationToken);
+            return Result<AuthUser>.Success(new AuthUser(user.Id, email, [AuthRoles.Customer]));
+        }
         if (HasError(result, nameof(IdentityErrorDescriber.DuplicateEmail))) return Result<AuthUser>.Failure(AuthErrors.EmailConflict);
         if (HasError(result, nameof(IdentityErrorDescriber.InvalidEmail))) return Result<AuthUser>.Failure(AuthErrors.InvalidEmail);
         if (HasPasswordPolicyError(result)) return Result<AuthUser>.Failure(AuthErrors.InvalidPassword);
@@ -37,7 +43,7 @@ internal sealed class IdentityAccounts(AuthDbContext database, UserManager<Ident
         cancellationToken.ThrowIfCancellationRequested();
         var user = await users.FindByEmailAsync(email);
         cancellationToken.ThrowIfCancellationRequested();
-        if (user is null || user.TwoFactorEnabled)
+        if (user is null || user.TwoFactorEnabled || await IsCustomerSuspendedOrStaffOnlyAsync(user.Id, cancellationToken))
         {
             VerifyDummyPassword(password);
             return null;
@@ -67,7 +73,11 @@ internal sealed class IdentityAccounts(AuthDbContext database, UserManager<Ident
             var login = new UserLoginInfo(provider, providerKey, provider);
             var result = await IdentityAccountCreation.CreateWithRoleAsync(database, users, user, password: null,
                 AuthRoles.Customer, cancellationToken, login);
-            if (!result.Succeeded)
+            if (result.Succeeded)
+            {
+                await EnsureCustomerProfileAsync(user.Id, fullName: null, timeProvider.GetUtcNow(), cancellationToken);
+            }
+            else
             {
                 var emailConflict = HasError(result, nameof(IdentityErrorDescriber.DuplicateEmail));
                 if (!emailConflict && !HasError(result, nameof(IdentityErrorDescriber.LoginAlreadyAssociated)))
@@ -80,7 +90,8 @@ internal sealed class IdentityAccounts(AuthDbContext database, UserManager<Ident
             }
         }
 
-        if (user.TwoFactorEnabled || !await signIn.CanSignInAsync(user) || await users.IsLockedOutAsync(user))
+        if (user.TwoFactorEnabled || !await signIn.CanSignInAsync(user) || await users.IsLockedOutAsync(user) ||
+            await IsCustomerSuspendedOrStaffOnlyAsync(user.Id, cancellationToken))
             return Result<AuthenticatedAccount>.Failure(AuthErrors.InvalidOAuthCredentials);
 
         var account = await ToAuthUserAsync(user, cancellationToken);
@@ -95,7 +106,8 @@ internal sealed class IdentityAccounts(AuthDbContext database, UserManager<Ident
         var profile = await ToAuthUserAsync(user, cancellationToken);
         if (requiredSecurityStamp is null) return profile;
 
-        if (user.TwoFactorEnabled || await users.IsLockedOutAsync(user) || !await signIn.CanSignInAsync(user))
+        if (user.TwoFactorEnabled || await users.IsLockedOutAsync(user) || !await signIn.CanSignInAsync(user) ||
+            await IsCustomerSuspendedOrStaffOnlyAsync(user.Id, cancellationToken))
             return null;
 
         // Check after loading roles so a concurrent privilege grant cannot benefit an older refresh session.
@@ -193,6 +205,42 @@ internal sealed class IdentityAccounts(AuthDbContext database, UserManager<Ident
         return result.Succeeded
             ? Result<Unit>.Success(Unit.Value)
             : Result<Unit>.Failure(AuthErrors.Concurrency);
+    }
+
+    private async Task EnsureCustomerProfileAsync(string userId, string? fullName, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        var exists = await database.CustomerProfiles.AsNoTracking().AnyAsync(p => p.UserId == userId, cancellationToken);
+        if (exists) return;
+
+        database.CustomerProfiles.Add(new CustomerProfile
+        {
+            UserId = userId,
+            FullName = fullName,
+            RegisteredAtUtc = now,
+            Status = CustomerAccountStatus.Active,
+            UpdatedAtUtc = now
+        });
+
+        try
+        {
+            await database.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException ex) when (IdentityAccountCreation.IsUniqueViolation(ex))
+        {
+            database.ChangeTracker.Clear();
+        }
+    }
+
+    private async Task<bool> IsCustomerSuspendedOrStaffOnlyAsync(string userId, CancellationToken cancellationToken)
+    {
+        var isSuspended = await database.CustomerProfiles
+            .AsNoTracking()
+            .AnyAsync(p => p.UserId == userId && p.Status == CustomerAccountStatus.Suspended, cancellationToken);
+        if (isSuspended) return true;
+
+        return await database.StaffProfiles
+            .AsNoTracking()
+            .AnyAsync(p => p.UserId == userId, cancellationToken);
     }
 
     private async Task<AuthUser> ToAuthUserAsync(IdentityUser user, CancellationToken cancellationToken)

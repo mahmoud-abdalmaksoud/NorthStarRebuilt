@@ -160,7 +160,7 @@ internal sealed class ProductReadRepository(CatalogDbContext context) : IProduct
     public async Task<IReadOnlyList<CategoryLookupDto>> ListCategoriesAsync(CancellationToken cancellationToken)
     {
         var categories = await context.Database.GetDbConnection().QueryAsync<CategoryLookupDto>(Command(
-            "SELECT Id, Name, ParentCategoryId FROM Categories WHERE IsActive = 1 ORDER BY Name, Id;",
+            "SELECT Id, Name, ParentCategoryId FROM Categories WHERE IsActive = 1 AND IsArchived = 0 AND IsVisible = 1 ORDER BY Name, Id;",
             null, cancellationToken));
         return categories.ToArray();
     }

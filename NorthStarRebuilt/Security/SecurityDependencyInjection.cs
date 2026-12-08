@@ -55,19 +55,18 @@ internal static class SecurityDependencyInjection
         return services;
     }
 
-    internal static void ValidateProductionSecurityStartup(
-        this WebApplication app,
-        IConfiguration configuration,
-        PaymentsOptions paymentsOptions,
-        StripeOptions? stripeOptions,
-        string? connectionString,
-        ILogger logger)
+    internal static void ValidateProductionSecurityStartup(this WebApplication app, ILogger logger)
     {
         if (app.Environment.IsDevelopment())
             return;
 
+        var configuration = app.Configuration;
         var security = configuration.GetSection(SecurityOptions.SectionName).Get<SecurityOptions>()
             ?? new SecurityOptions();
+        var paymentsOptions = configuration.GetSection(PaymentsOptions.SectionName).Get<PaymentsOptions>()
+            ?? new PaymentsOptions();
+        var stripeOptions = configuration.GetSection(StripeOptions.SectionName).Get<StripeOptions>();
+        var connectionString = configuration.GetConnectionString("Catalog");
         var violations = new List<string>();
 
         var allowedHosts = configuration["AllowedHosts"];
@@ -191,7 +190,9 @@ internal static class SecurityDependencyInjection
                                 "If-None-Match",
                                 "X-Correlation-Id",
                                 "X-Requested-With",
-                                "X-Auth-Refresh-Transport")
+                                "X-Auth-Refresh-Transport",
+                                "X-XSRF-TOKEN",
+                                "X-Background-Poll")
                             .WithExposedHeaders("X-Correlation-Id", "ETag", "Retry-After")
                             .SetPreflightMaxAge(TimeSpan.FromSeconds(Math.Clamp(cors.PreflightMaxAgeSeconds, 0, 86400)));
 

@@ -13,6 +13,7 @@ public sealed class InventoryDbContext(DbContextOptions<InventoryDbContext> opti
     public DbSet<StockReservationItem> StockReservationItems => Set<StockReservationItem>();
     public DbSet<StockMovement> StockMovements => Set<StockMovement>();
     public DbSet<InventoryOutboxMessage> OutboxMessages => Set<InventoryOutboxMessage>();
+    public DbSet<StockIdempotencyRecord> StockIdempotencyRecords => Set<StockIdempotencyRecord>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

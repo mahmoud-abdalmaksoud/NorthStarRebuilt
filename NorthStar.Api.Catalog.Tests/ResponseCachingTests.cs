@@ -207,7 +207,9 @@ public sealed class ResponseCachingTests
         };
 
         await using var factory = new CatalogApiFactory(sender: sender);
-        using var authedClient = CreateAuthenticatedClient(factory, requireAdmin ? AuthRoles.Admin : AuthRoles.Customer);
+        using var authedClient = requireAdmin
+            ? factory.CreateAdminClient()
+            : CreateAuthenticatedClient(factory, AuthRoles.Customer);
         using var anonymousClient = factory.CreateClient();
 
         // First authenticated call

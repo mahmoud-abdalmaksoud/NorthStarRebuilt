@@ -32,7 +32,8 @@ public sealed class IdentityFoundationTests
         Assert.False(database.Database.HasPendingModelChanges());
         Assert.Collection(database.Database.GetMigrations(),
             migration => Assert.EndsWith("_InitialAuth", migration, StringComparison.Ordinal),
-            migration => Assert.EndsWith("_AddRefreshTokens", migration, StringComparison.Ordinal));
+            migration => Assert.EndsWith("_AddRefreshTokens", migration, StringComparison.Ordinal),
+            migration => Assert.EndsWith("_AddStaffAndCustomerProfiles", migration, StringComparison.Ordinal));
         var deployment = database.GetService<IMigrator>().GenerateScript(options: MigrationsSqlGenerationOptions.Idempotent);
         Assert.Contains("[dbo].[__AuthMigrationsHistory]", deployment);
         Assert.DoesNotContain("[Products]", deployment);

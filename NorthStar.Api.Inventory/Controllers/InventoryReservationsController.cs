@@ -10,12 +10,13 @@ using NorthStar.Application.Inventory.Queries;
 namespace NorthStar.Api.Inventory.Controllers;
 
 [Route("api/inventory/reservations")]
-[Authorize(Policy = AuthPolicies.Admin)]
+[Authorize(Policy = AuthPolicies.InventoryRead)]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class InventoryReservationsController(ISender sender) : InventoryControllerBase
 {
     public const string DetailRoute = "Inventory.ReservationDetails";
 
+    [Authorize(Policy = AuthPolicies.InventoryReservationsManage)]
     [HttpPost]
     [ProducesResponseType<ReservationDto>(StatusCodes.Status201Created)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
@@ -54,6 +55,7 @@ public sealed class InventoryReservationsController(ISender sender) : InventoryC
     public async Task<IActionResult> GetByOrder(Guid orderId, CancellationToken cancellationToken) =>
         Respond(await sender.Send(new GetReservationsByOrder(orderId), cancellationToken));
 
+    [Authorize(Policy = AuthPolicies.InventoryReservationsManage)]
     [HttpPost("{reservationId:guid}/release")]
     [ProducesResponseType<ReservationDto>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
@@ -61,6 +63,7 @@ public sealed class InventoryReservationsController(ISender sender) : InventoryC
     public async Task<IActionResult> Release(Guid reservationId, [FromBody] ReleaseReservationRequest request, CancellationToken cancellationToken) =>
         Respond(await sender.Send(new ReleaseReservationCommand(reservationId, request.Reason, CurrentActorId), cancellationToken));
 
+    [Authorize(Policy = AuthPolicies.InventoryReservationsManage)]
     [HttpPost("{reservationId:guid}/fulfill")]
     [ProducesResponseType<ReservationDto>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]

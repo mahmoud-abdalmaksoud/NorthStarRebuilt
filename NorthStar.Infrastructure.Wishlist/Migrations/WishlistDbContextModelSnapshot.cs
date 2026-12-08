@@ -86,6 +86,54 @@ namespace NorthStar.Infrastructure.Wishlist.Migrations
                         });
                 });
 
+            modelBuilder.Entity("NorthStar.Persistence.Wishlist.Entities.WishlistActivityEvent", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("EventType")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(16)");
+
+                    b.Property<DateOnly>("LocalBusinessDate")
+                        .HasColumnType("date");
+
+                    b.Property<DateTime>("OccurredAtUtc")
+                        .HasPrecision(7)
+                        .HasColumnType("datetime2(7)");
+
+                    b.Property<Guid>("ProductId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex(new[] { "OccurredAtUtc", "ProductId" }, "IX_WishlistActivityEvents_Occurred_Product");
+
+                    b.HasIndex(new[] { "ProductId", "EventType", "OccurredAtUtc" }, "IX_WishlistActivityEvents_Product_Type_Occurred");
+
+                    b.ToTable("WishlistActivityEvents", "wishlist", t =>
+                        {
+                            t.HasCheckConstraint("CK_WishlistActivityEvents_EventType", "[EventType] IN ('Added', 'Removed')");
+                        });
+                });
+
+            modelBuilder.Entity("NorthStar.Persistence.Wishlist.Entities.WishlistCoverageMetadata", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("ActivityTrackingStartedAtUtc")
+                        .HasPrecision(7)
+                        .HasColumnType("datetime2(7)");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("WishlistCoverageMetadata", "wishlist");
+                });
+
             modelBuilder.Entity("NorthStar.Domain.Wishlist.WishlistItem", b =>
                 {
                     b.HasOne("NorthStar.Domain.Wishlist.Wishlist", null)

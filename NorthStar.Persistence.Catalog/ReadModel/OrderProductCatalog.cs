@@ -14,6 +14,8 @@ internal sealed class OrderProductCatalog(CatalogDbContext context) : IOrderProd
         var rows = await (
             from product in context.ProductRows
             where productIds.Contains(product.Id)
+            join category in context.CategoryRows on product.CategoryId equals (Guid?)category.Id into cats
+            from category in cats.DefaultIfEmpty()
             join variant in context.VariantRows on product.Id equals variant.ProductId into variants
             from variant in variants.DefaultIfEmpty()
             select new
@@ -22,6 +24,8 @@ internal sealed class OrderProductCatalog(CatalogDbContext context) : IOrderProd
                 product.Name,
                 product.SKU,
                 product.IsActive,
+                product.CategoryId,
+                CategoryName = (string?)category.Name,
                 ImageUrl = context.ImageRows.Where(image => image.ProductId == product.Id)
                     .OrderByDescending(image => image.IsMain).ThenBy(image => image.SortOrder).ThenBy(image => image.Id)
                     .Select(image => image.ImageUrl).FirstOrDefault(),
@@ -34,7 +38,7 @@ internal sealed class OrderProductCatalog(CatalogDbContext context) : IOrderProd
             }).ToListAsync(cancellationToken);
 
         return rows
-            .GroupBy(row => new { row.Id, row.Name, row.SKU, row.IsActive, row.ImageUrl })
+            .GroupBy(row => new { row.Id, row.Name, row.SKU, row.IsActive, row.ImageUrl, row.CategoryId, row.CategoryName })
             .ToDictionary(
                 group => group.Key.Id,
                 group => new OrderCatalogProduct(
@@ -49,6 +53,8 @@ internal sealed class OrderProductCatalog(CatalogDbContext context) : IOrderProd
                         row.Size,
                         row.Color,
                         row.UnitPrice,
-                        row.OfferIsActive)).ToArray()));
+                        row.OfferIsActive)).ToArray(),
+                    group.Key.CategoryId,
+                    group.Key.CategoryName));
     }
 }

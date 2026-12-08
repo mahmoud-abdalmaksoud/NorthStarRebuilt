@@ -395,6 +395,42 @@ namespace NorthStar.Infrastructure.Inventory.Migrations
                     b.ToTable("OutboxMessages", "inventory");
                 });
 
+            modelBuilder.Entity("NorthStar.Persistence.Inventory.StockIdempotencyRecord", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("IdempotencyKey")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)")
+                        .UseCollation("Latin1_General_100_BIN2");
+
+                    b.Property<string>("OperationScope")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)");
+
+                    b.Property<string>("ResponseJson")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CreatedAtUtc")
+                        .HasDatabaseName("IX_StockIdempotencyRecords_CreatedAt");
+
+                    b.HasIndex("OperationScope", "IdempotencyKey")
+                        .IsUnique()
+                        .HasDatabaseName("UX_StockIdempotencyRecords_Scope_Key");
+
+                    b.ToTable("StockIdempotencyRecords", "inventory");
+                });
+
             modelBuilder.Entity("NorthStar.Domain.Inventory.InventoryItem", b =>
                 {
                     b.HasOne("NorthStar.Domain.Inventory.Warehouse", null)

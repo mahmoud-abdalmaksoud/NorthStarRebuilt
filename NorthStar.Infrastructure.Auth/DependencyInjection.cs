@@ -1,11 +1,14 @@
-using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using NorthStar.Application.Auth.Abstractions;
+using NorthStar.Application.Auth.Staff;
+using NorthStar.Application.Common.Auditing;
 using NorthStar.Infrastructure.Auth.OAuth;
+using NorthStar.Infrastructure.Auth.Staff;
 using NorthStar.Infrastructure.Auth.Tokens;
 
 namespace NorthStar.Infrastructure.Auth;
@@ -42,8 +45,16 @@ public static class DependencyInjection
             .AddEntityFrameworkStores<AuthDbContext>()
             .AddSignInManager()
             .AddDefaultTokenProviders();
+        services.TryAddSingleton(TimeProvider.System);
+        services.TryAddScoped<IAuditWriter>(_ => NullAuditWriter.Instance);
         services.AddScoped<AuthProvisioning>();
         services.AddScoped<IAuthAccounts, IdentityAccounts>();
+        services.AddScoped<IStaffAuthService, StaffAuthService>();
+        services.AddScoped<IStaffSessionValidator, StaffSessionValidator>();
+        services.AddScoped<ICustomerAccessValidator, CustomerAccessValidator>();
+        services.AddScoped<IStaffManagementService, StaffManagementService>();
+        services.AddScoped<ICustomerDirectoryService, CustomerDirectoryService>();
+        services.TryAddScoped<IStaffInvitationEmailSender, UnavailableStaffInvitationEmailSender>();
         services.AddOptions<GoogleOAuthOptions>()
             .Bind(configuration.GetSection(GoogleOAuthOptions.SectionName))
             .Validate(options => options.IsValid(), "Set Authentication:Google:ClientId, ClientSecret, and ClientOrigin together. ClientOrigin must be an HTTPS origin or an HTTP loopback origin.")
@@ -55,7 +66,6 @@ public static class DependencyInjection
             .Bind(configuration.GetSection(RefreshTokenOptions.SectionName))
             .Validate(options => options.LifetimeDays is >= 1 and <= 90, "RefreshTokens:LifetimeDays must be between 1 and 90.")
             .ValidateOnStart();
-        services.TryAddSingleton(TimeProvider.System);
         services.AddScoped<IRefreshTokenService, RefreshTokenService>();
         services.AddHostedService<RefreshTokenCleanupService>();
         return services;
@@ -72,8 +82,16 @@ public static class DependencyInjection
             .Validate(options => options.AccessTokenExpirationMinutes is >= 1 and <= 60,
                 "Jwt:AccessTokenExpirationMinutes must be between 1 and 60.")
             .ValidateOnStart();
+        services.AddOptions<StaffJwtOptions>()
+            .Bind(configuration.GetSection(StaffJwtOptions.SectionName))
+            .Validate(options => IsConfiguredName(options.Audience), "StaffJwt:Audience must be set without surrounding whitespace.")
+            .Validate(options => options.HasValidOptionalKeys(), "StaffJwt signing keys must be at least 32 bytes Base64 when configured.")
+            .Validate(options => options.AccessTokenExpirationMinutes is >= 1 and <= 30,
+                "StaffJwt:AccessTokenExpirationMinutes must be between 1 and 30.")
+            .ValidateOnStart();
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<IAccessTokenIssuer, JwtAccessTokenIssuer>();
+        services.AddSingleton<IStaffAccessTokenIssuer, StaffJwtAccessTokenIssuer>();
         return services;
     }
 

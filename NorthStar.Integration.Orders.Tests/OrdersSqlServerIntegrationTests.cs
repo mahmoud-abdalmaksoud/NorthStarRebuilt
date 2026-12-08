@@ -16,6 +16,7 @@ using NorthStar.Application.Orders.Abstractions;
 using NorthStar.Application.Orders.Checkout;
 using NorthStar.Application.Orders.Queries;
 using NorthStar.Domain.Orders.Enums;
+using NorthStar.Infrastructure.Auth;
 using NorthStar.Infrastructure.Orders.Background;
 using NorthStar.Infrastructure.Orders.Payments;
 using NorthStar.Persistence.Cart;
@@ -77,6 +78,7 @@ public sealed class OrdersSqlServerIntegrationTests
 
         await using (var scope = factory.Services.CreateAsyncScope())
         {
+            await scope.ServiceProvider.GetRequiredService<AuthDbContext>().Database.MigrateAsync();
             await scope.ServiceProvider.GetRequiredService<CatalogDbContext>().Database.MigrateAsync();
             await scope.ServiceProvider.GetRequiredService<InventoryDbContext>().Database.MigrateAsync();
             await scope.ServiceProvider.GetRequiredService<CartDbContext>().Database.MigrateAsync();

@@ -47,6 +47,9 @@ public sealed class OrdersOptions
     public int OutboxPollIntervalSeconds { get; init; } = DefaultOutboxPollIntervalSecondsValue;
     public int OutboxMaxRetryAttempts { get; init; } = DefaultOutboxMaxRetryAttemptsValue;
     public bool EnableBackgroundWorkers { get; init; } = true;
+    public int PaidOverdueHours { get; init; } = 24;
+    public int ProcessingOverdueHours { get; init; } = 48;
+    public int ShippedOverdueDays { get; init; } = 7;
 
     public List<ShippingMethodOption> ShippingMethods { get; init; } =
     [
@@ -78,6 +81,9 @@ public sealed class OrdersOptions
                IdempotencyLeaseTimeoutMinutes is >= 1 and <= 60 &&
                OutboxPollIntervalSeconds >= 1 &&
                OutboxMaxRetryAttempts >= 1 &&
+               PaidOverdueHours >= 1 &&
+               ProcessingOverdueHours >= 1 &&
+               ShippedOverdueDays >= 1 &&
                ShippingMethods is not null &&
                ShippingMethods.All(m => !string.IsNullOrWhiteSpace(m.Code) && !string.IsNullOrWhiteSpace(m.DisplayName) && m.Cost >= 0m);
     }

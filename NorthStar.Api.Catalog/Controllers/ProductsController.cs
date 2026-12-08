@@ -1,4 +1,3 @@
-using System.ComponentModel.DataAnnotations;
 using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -7,15 +6,17 @@ using NorthStar.Api.Catalog.Contracts;
 using NorthStar.Api.Catalog.Http;
 using NorthStar.Api.Common;
 using NorthStar.Application.Catalog.Common;
-using NorthStar.Application.Catalog.Products.Commands;
 using NorthStar.Application.Catalog.Products.Queries;
+using NorthStar.Application.Common.Contracts;
 
 namespace NorthStar.Api.Catalog.Controllers;
 
 [AllowAnonymous]
 [Route("api/catalog/products")]
-public sealed class ProductsController(ISender sender) : CatalogController
+public sealed class ProductsController(ISender sender, IAuthoritativeStockReader? stockReader = null) : CatalogController
 {
+    private readonly IAuthoritativeStockReader _stockReader = stockReader ?? DisabledAuthoritativeStockReader.Instance;
+
     [HttpGet]
     [EnableRateLimiting(AuthPolicies.CatalogSearchRateLimit)]
     [ResponseCache(
@@ -23,8 +24,22 @@ public sealed class ProductsController(ISender sender) : CatalogController
         Duration = 60,
         VaryByQueryKeys = new[] { "*" })]
     [ProducesResponseType<PagedResult<ProductSummaryDto>>(200)]
-    public async Task<IActionResult> Browse([FromQuery] ProductListRequest request, CancellationToken cancellationToken) =>
-        Respond(await sender.Send(new BrowseProducts(request.ToSearch()), cancellationToken));
+    public async Task<IActionResult> Browse([FromQuery] ProductListRequest request, CancellationToken cancellationToken)
+    {
+        var result = await sender.Send(new BrowseProducts(request.ToSearch()), cancellationToken);
+        if (!result.IsSuccess || !_stockReader.IsAuthoritativeEnabled || result.Value.Items.Count == 0)
+            return Respond(result);
+
+        var ids = result.Value.Items.Select(p => p.Id).ToArray();
+        var stock = await _stockReader.GetFulfillableStockAsync(ids, cancellationToken);
+        var adjusted = result.Value.Items.Select(item =>
+        {
+            var hasFulfillable = stock.Any(kv => kv.Key.ProductId == item.Id && kv.Value.FulfillableAvailable > 0);
+            return item with { IsInStock = hasFulfillable };
+        }).ToArray();
+
+        return Ok(new PagedResult<ProductSummaryDto>(adjusted, result.Value.Page, result.Value.PageSize, result.Value.TotalCount));
+    }
 
     [HttpGet("{productId:guid}")]
     [ProductEtag]
@@ -32,8 +47,25 @@ public sealed class ProductsController(ISender sender) : CatalogController
         Location = ResponseCacheLocation.Any,
         Duration = 60)]
     [ProducesResponseType<ProductDetailsDto>(200)]
-    public async Task<IActionResult> Get(Guid productId, CancellationToken cancellationToken) =>
-        Respond(await sender.Send(new GetProduct(productId), cancellationToken), value => value.Version);
+    public async Task<IActionResult> Get(Guid productId, CancellationToken cancellationToken)
+    {
+        var result = await sender.Send(new GetProduct(productId), cancellationToken);
+        if (!result.IsSuccess || !_stockReader.IsAuthoritativeEnabled)
+            return Respond(result, value => value.Version);
+
+        var stock = await _stockReader.GetFulfillableStockAsync([productId], cancellationToken);
+        var updatedVariants = result.Value.Variants.Select(v =>
+        {
+            var avail = stock.TryGetValue(new AuthoritativeStockKey(productId, v.Id), out var entry)
+                ? entry.FulfillableAvailable
+                : 0;
+            return v with { StockQuantity = avail };
+        }).ToArray();
+
+        var updated = result.Value with { Variants = updatedVariants };
+        SetEtag(updated.Version);
+        return Ok(updated);
+    }
 
     [HttpGet("{productId:guid}/reviews")]
     [ResponseCache(
@@ -45,4 +77,3 @@ public sealed class ProductsController(ISender sender) : CatalogController
         [FromQuery] int page = 1, [FromQuery] int pageSize = 20) =>
         Respond(await sender.Send(new ListProductReviews(productId, page, pageSize), cancellationToken));
 }
-
