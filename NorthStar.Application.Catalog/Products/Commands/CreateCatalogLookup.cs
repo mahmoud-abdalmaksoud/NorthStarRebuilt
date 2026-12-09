@@ -3,6 +3,7 @@ using MediatR;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NorthStar.Application.Catalog.Abstractions;
+using NorthStar.Application.Catalog.Caching;
 using NorthStar.Application.Catalog.Common;
 using NorthStar.Application.Catalog.Products.Queries;
 using NorthStar.Domain.Products;
@@ -52,9 +53,11 @@ public sealed class CatalogLookupCommandExecutor(ICatalogUnitOfWork unitOfWork)
 public sealed class CreateBrandHandler(
     IProductWriteRepository repository,
     CatalogLookupCommandExecutor executor,
+    ICatalogCacheInvalidator? cacheInvalidator = null,
     ILogger<CreateBrandHandler>? logger = null)
     : IRequestHandler<CreateBrand, Result<BrandLookupDto>>
 {
+    private readonly ICatalogCacheInvalidator _cacheInvalidator = cacheInvalidator ?? NullCatalogCacheInvalidator.Instance;
     private readonly ILogger<CreateBrandHandler> _logger = logger ?? NullLogger<CreateBrandHandler>.Instance;
 
     public async Task<Result<BrandLookupDto>> Handle(CreateBrand request, CancellationToken cancellationToken)
@@ -68,6 +71,7 @@ public sealed class CreateBrandHandler(
 
         if (result.IsSuccess)
         {
+            await _cacheInvalidator.InvalidateBrandsAsync("BrandCreated", cancellationToken);
             _logger.LogInformation("Brand created. BrandId={BrandId}, BrandName={BrandName}", result.Value.Id, result.Value.Name);
         }
         else
@@ -83,9 +87,11 @@ public sealed class CreateBrandHandler(
 public sealed class CreateCategoryHandler(
     IProductWriteRepository repository,
     CatalogLookupCommandExecutor executor,
+    ICatalogCacheInvalidator? cacheInvalidator = null,
     ILogger<CreateCategoryHandler>? logger = null)
     : IRequestHandler<CreateCategory, Result<CategoryLookupDto>>
 {
+    private readonly ICatalogCacheInvalidator _cacheInvalidator = cacheInvalidator ?? NullCatalogCacheInvalidator.Instance;
     private readonly ILogger<CreateCategoryHandler> _logger = logger ?? NullLogger<CreateCategoryHandler>.Instance;
 
     public async Task<Result<CategoryLookupDto>> Handle(CreateCategory request, CancellationToken cancellationToken)
@@ -99,6 +105,7 @@ public sealed class CreateCategoryHandler(
 
         if (result.IsSuccess)
         {
+            await _cacheInvalidator.InvalidateCategoriesAsync("CategoryCreated", cancellationToken);
             _logger.LogInformation("Category created. CategoryId={CategoryId}, CategoryName={CategoryName}", result.Value.Id, result.Value.Name);
         }
         else

@@ -1,3 +1,5 @@
+using NorthStar.Application.Common.Caching;
+
 namespace NorthStar.Application.Common;
 
 public enum ErrorKind { Validation, NotFound, Conflict, Unauthorized, Forbidden, Unavailable }
@@ -14,7 +16,16 @@ public interface IApplicationResult<TSelf> where TSelf : IApplicationResult<TSel
     static abstract TSelf Failure(IReadOnlyList<Error> errors);
 }
 
-public sealed class Result<T> : IApplicationResult<Result<T>>
+public interface ICacheableResult<TSelf> : IApplicationResult<TSelf> where TSelf : ICacheableResult<TSelf>
+{
+    static abstract Task<TSelf> GetOrCreateCachedAsync(
+        IApplicationCache cache,
+        CacheExecutionContext context,
+        Func<CancellationToken, Task<TSelf>> origin,
+        CancellationToken cancellationToken);
+}
+
+public sealed class Result<T> : ICacheableResult<Result<T>>
 {
     private readonly T? _value;
 
@@ -35,4 +46,11 @@ public sealed class Result<T> : IApplicationResult<Result<T>>
         if (errors.Count == 0) throw new ArgumentException("A failure requires at least one error.", nameof(errors));
         return new(default, errors);
     }
+
+    public static Task<Result<T>> GetOrCreateCachedAsync(
+        IApplicationCache cache,
+        CacheExecutionContext context,
+        Func<CancellationToken, Task<Result<T>>> origin,
+        CancellationToken cancellationToken) =>
+        cache.GetOrCreateResultAsync(context, origin, cancellationToken);
 }

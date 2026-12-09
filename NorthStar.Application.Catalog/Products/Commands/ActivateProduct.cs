@@ -30,7 +30,7 @@ public sealed class ActivateProductHandler(
         {
             product.Activate();
             return CommandResult.Ok();
-        }, cancellationToken);
+        }, cancellationToken, invalidationReason: "ProductActivated");
 
         if (result.IsSuccess)
         {

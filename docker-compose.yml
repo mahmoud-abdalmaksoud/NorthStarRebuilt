@@ -1,0 +1,67 @@
+# NorthStarRebuilt Local Development Infrastructure
+#
+# Quick start (Redis only for local API runs on localhost:6379):
+#   docker compose up -d redis
+#
+# Full containerized stack (API connects to Redis over internal Docker network at redis:6379):
+#   docker compose --profile full up --build
+
+services:
+  redis:
+    image: redis:8-alpine
+    container_name: northstar-redis
+    restart: unless-stopped
+    # Bind strictly to loopback so Redis is never exposed on public network interfaces.
+    ports:
+      - "127.0.0.1:6379:6379"
+    command:
+      - redis-server
+      - --save
+      - "60"
+      - "1"
+      - --loglevel
+      - warning
+      - --maxmemory
+      - 256mb
+      - --maxmemory-policy
+      - allkeys-lru
+    volumes:
+      - northstar-redis-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    networks:
+      - northstar-net
+
+  # Optional containerized API profile demonstrating container-to-container Redis DNS (redis:6379).
+  # Provide ConnectionStrings__Catalog, Jwt__SecretKey, and any production credentials via environment
+  # variables or an untracked .env file; never commit credentials into this file.
+  api:
+    image: mcr.microsoft.com/dotnet/sdk:10.0
+    profiles: ["full"]
+    working_dir: /src/NorthStarRebuilt
+    command: ["dotnet", "run", "--no-launch-profile", "--urls", "http://0.0.0.0:8080"]
+    volumes:
+      - .:/src
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__Redis: "redis:6379,abortConnect=false"
+      Caching__Enabled: "true"
+      Caching__Redis__Enabled: "true"
+      Caching__Redis__InstanceName: "northstar:"
+    depends_on:
+      redis:
+        condition: service_healthy
+    networks:
+      - northstar-net
+
+volumes:
+  northstar-redis-data:
+
+networks:
+  northstar-net:
+    driver: bridge

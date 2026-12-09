@@ -1,6 +1,7 @@
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NorthStar.Application.Catalog.Abstractions;
+using NorthStar.Application.Catalog.Caching;
 using NorthStar.Application.Catalog.Common;
 using NorthStar.Domain.Products;
 using NorthStar.Domain.Products.ValueObjects;
@@ -10,15 +11,19 @@ namespace NorthStar.Application.Catalog.Products.Commands;
 public sealed class ProductCommandExecutor(
     IProductWriteRepository repository,
     ICatalogUnitOfWork unitOfWork,
+    ICatalogCacheInvalidator? cacheInvalidator = null,
     ILogger<ProductCommandExecutor>? logger = null)
 {
+    private readonly ICatalogCacheInvalidator _cacheInvalidator = cacheInvalidator ?? NullCatalogCacheInvalidator.Instance;
     private readonly ILogger<ProductCommandExecutor> _logger = logger ?? NullLogger<ProductCommandExecutor>.Instance;
     public Task<Result<ProductMutationResult>> ApplyAsync(Guid productId, string expectedVersion,
-        Func<Product, Result<Guid?>> change, CancellationToken cancellationToken, bool includeDeleted = false) =>
-        ApplyAsync(productId, expectedVersion, (product, _) => Task.FromResult(change(product)), cancellationToken, includeDeleted);
+        Func<Product, Result<Guid?>> change, CancellationToken cancellationToken, bool includeDeleted = false,
+        string invalidationReason = "ProductUpdated") =>
+        ApplyAsync(productId, expectedVersion, (product, _) => Task.FromResult(change(product)), cancellationToken, includeDeleted, invalidationReason);
 
     public async Task<Result<ProductMutationResult>> CreateAsync(
-        Func<CancellationToken, Task<Result<Product>>> create, CancellationToken cancellationToken)
+        Func<CancellationToken, Task<Result<Product>>> create, CancellationToken cancellationToken,
+        string invalidationReason = "ProductCreated")
     {
         await unitOfWork.BeginAsync(cancellationToken);
         try
@@ -32,6 +37,7 @@ public sealed class ProductCommandExecutor(
 
             repository.Add(result.Value);
             await unitOfWork.CommitAsync(cancellationToken);
+            await _cacheInvalidator.InvalidateProductAsync(result.Value.Id.Value, invalidationReason, cancellationToken);
             return Success(result.Value, result.Value.Id.Value);
         }
         catch (CatalogWriteConflictException exception)
@@ -49,7 +55,7 @@ public sealed class ProductCommandExecutor(
 
     public async Task<Result<ProductMutationResult>> ApplyAsync(Guid productId, string expectedVersion,
         Func<Product, CancellationToken, Task<Result<Guid?>>> change, CancellationToken cancellationToken,
-        bool includeDeleted = false)
+        bool includeDeleted = false, string invalidationReason = "ProductUpdated")
     {
         await unitOfWork.BeginAsync(cancellationToken);
         try
@@ -79,6 +85,7 @@ public sealed class ProductCommandExecutor(
             }
 
             await unitOfWork.CommitAsync(cancellationToken);
+            await _cacheInvalidator.InvalidateProductAsync(productId, invalidationReason, cancellationToken);
             return Success(product, result.Value);
         }
         catch (CatalogWriteConflictException exception)

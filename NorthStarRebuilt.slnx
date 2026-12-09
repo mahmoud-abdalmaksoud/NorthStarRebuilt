@@ -61,6 +61,7 @@
     <Project Path="NorthStar.Domain.Products.Tests/NorthStar.Domain.Products.Tests.csproj" />
     <Project Path="NorthStar.Domain.Wishlist.Tests/NorthStar.Domain.Wishlist.Tests.csproj" />
     <Project Path="NorthStar.Infrastructure.Auth.Tests/NorthStar.Infrastructure.Auth.Tests.csproj" />
+    <Project Path="NorthStar.Infrastructure.Caching.Tests/NorthStar.Infrastructure.Caching.Tests.csproj" />
     <Project Path="NorthStar.Infrastructure.Catalog.Tests/NorthStar.Infrastructure.Catalog.Tests.csproj" />
     <Project Path="NorthStar.Integration.Cart.Tests/NorthStar.Integration.Cart.Tests.csproj" />
     <Project Path="NorthStar.Integration.Inventory.Tests/NorthStar.Integration.Inventory.Tests.csproj" />
@@ -79,5 +80,6 @@
   </Folder>
   <Project Path="NorthStar.Api.Common/NorthStar.Api.Common.csproj" />
   <Project Path="NorthStar.Application.Common/NorthStar.Application.Common.csproj" />
+  <Project Path="NorthStar.Infrastructure.Caching/NorthStar.Infrastructure.Caching.csproj" />
   <Project Path="NorthStarRebuilt/NorthStarRebuilt.csproj" />
 </Solution>

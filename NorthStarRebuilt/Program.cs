@@ -1,3 +1,4 @@
+using NorthStar.Infrastructure.Caching;
 using NorthStarRebuilt.Authentication;
 using NorthStarRebuilt.HealthChecks;
 using NorthStarRebuilt.Logging;
@@ -23,6 +24,7 @@ public class Program
             builder.Services
                 .AddApplicationLogging(builder.Configuration, builder.Environment)
                 .AddNorthStarModules(builder.Configuration, builder.Environment)
+                .AddNorthStarCaching(builder.Configuration, builder.Environment)
                 .AddApiHealthChecks()
                 .AddApiAuthentication(builder.Configuration)
                 .AddApiSecurity(builder.Configuration, builder.Environment)

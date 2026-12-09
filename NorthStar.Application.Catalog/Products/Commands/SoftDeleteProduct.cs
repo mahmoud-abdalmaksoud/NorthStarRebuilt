@@ -32,7 +32,7 @@ public sealed class SoftDeleteProductHandler(
         {
             product.SoftDelete();
             return CommandResult.Ok();
-        }, cancellationToken);
+        }, cancellationToken, invalidationReason: "ProductSoftDeleted");
 
         if (result.IsSuccess)
         {

@@ -80,7 +80,10 @@ public sealed class AuthController(ISender sender) : ControllerBase
     public async Task<IActionResult> Refresh([FromBody] RefreshTokenRequest? request, CancellationToken cancellationToken)
     {
         var token = ResolveRefreshToken(request);
-        return RespondSession(await sender.Send(new RefreshTokenCommand(token), cancellationToken));
+        var result = await sender.Send(new RefreshTokenCommand(token), cancellationToken);
+        if (!result.IsSuccess && UsesCookieRefreshTransport())
+            ClearRefreshCookie();
+        return RespondSession(result);
     }
 
     [EnableRateLimiting(AuthPolicies.CredentialRateLimit)]
@@ -169,10 +172,19 @@ public sealed class AuthController(ISender sender) : ControllerBase
                 Expires = result.Value.RefreshTokenExpiresAt,
                 IsEssential = true
             });
+            return Ok(new CookieAuthSessionResponse(
+                result.Value.AccessToken,
+                result.Value.AccessTokenExpiresAt,
+                result.Value.RefreshTokenExpiresAt));
         }
 
         return Ok(result.Value);
     }
+
+    private sealed record CookieAuthSessionResponse(
+        string AccessToken,
+        DateTimeOffset AccessTokenExpiresAt,
+        DateTimeOffset RefreshTokenExpiresAt);
 
     private string ResolveRefreshToken(RefreshTokenRequest? request)
     {

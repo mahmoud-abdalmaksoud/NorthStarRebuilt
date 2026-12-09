@@ -37,7 +37,7 @@ public sealed class GetCartHandler(
             var isAvailable = product is { IsActive: true } && offer is not null &&
                               CartOffers.IsAvailable(product.Id, offer, item.Quantity, availability);
             return new CartItemDto(item.Id.Value, item.ProductId, item.VariantId, product?.Name, product?.ImageUrl,
-                item.Quantity, unitPrice, item.Quantity * unitPrice, isAvailable);
+                item.Quantity, unitPrice, item.Quantity * unitPrice, isAvailable, offer?.VariantSize, offer?.VariantColor);
         }).ToArray();
 
         return Result<CartDto>.Success(new(cart.Id.Value, items, items.Sum(item => item.Subtotal)));

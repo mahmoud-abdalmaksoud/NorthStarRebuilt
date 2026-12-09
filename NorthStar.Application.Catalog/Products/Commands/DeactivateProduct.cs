@@ -32,7 +32,7 @@ public sealed class DeactivateProductHandler(
         {
             product.Deactivate();
             return CommandResult.Ok();
-        }, cancellationToken);
+        }, cancellationToken, invalidationReason: "ProductDeactivated");
 
         if (result.IsSuccess)
         {

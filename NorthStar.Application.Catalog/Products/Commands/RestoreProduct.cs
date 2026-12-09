@@ -31,7 +31,7 @@ public sealed class RestoreProductHandler(
             if (!product.IsDeleted) return Result<Guid?>.Failure(Error.Conflict("catalog.not_deleted", "The product is not deleted."));
             product.Restore();
             return CommandResult.Ok();
-        }, cancellationToken, includeDeleted: true);
+        }, cancellationToken, includeDeleted: true, invalidationReason: "ProductRestored");
 
         if (result.IsSuccess)
         {

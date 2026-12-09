@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using NorthStar.Application.Catalog.Caching;
 using NorthStar.Application.Catalog.Categories;
 using NorthStar.Application.Common;
 using NorthStar.Application.Common.Auditing;
@@ -10,10 +11,12 @@ namespace NorthStar.Persistence.Catalog.Categories;
 internal sealed class CategoryAdminService(
     CatalogDbContext db,
     IAuditWriter? auditWriter = null,
-    TimeProvider? timeProvider = null) : ICategoryAdminService
+    TimeProvider? timeProvider = null,
+    ICatalogCacheInvalidator? cacheInvalidator = null) : ICategoryAdminService
 {
     private readonly IAuditWriter _auditWriter = auditWriter ?? NullAuditWriter.Instance;
     private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
+    private readonly ICatalogCacheInvalidator _cacheInvalidator = cacheInvalidator ?? NullCatalogCacheInvalidator.Instance;
     public async Task<IReadOnlyList<AdminCategorySummaryDto>> ListAsync(
         string? search = null,
         bool includeArchived = true,
@@ -172,6 +175,7 @@ internal sealed class CategoryAdminService(
 
         db.Categories.Add(category);
         await db.SaveChangesAsync(cancellationToken);
+        await _cacheInvalidator.InvalidateCategoriesAsync("CategoryCreated", cancellationToken);
 
         await _auditWriter.WriteAsync(new AuditEntry(
             Action: "catalog.category_created",
@@ -258,6 +262,8 @@ internal sealed class CategoryAdminService(
             return Result<AdminCategorySummaryDto>.Failure(Error.Conflict("catalog.concurrency", "This category changed concurrently. Reload and try again."));
         }
 
+        await _cacheInvalidator.InvalidateCategoriesAsync("CategoryUpdated", cancellationToken);
+
         await _auditWriter.WriteAsync(new AuditEntry(
             Action: "catalog.category_updated",
             EntityType: "Category",
@@ -309,6 +315,8 @@ internal sealed class CategoryAdminService(
             return Result<AdminCategorySummaryDto>.Failure(Error.Conflict("catalog.concurrency", "This category changed concurrently. Reload and try again."));
         }
 
+        await _cacheInvalidator.InvalidateCategoriesAsync("CategoryVisibilityChanged", cancellationToken);
+
         await _auditWriter.WriteAsync(new AuditEntry(
             Action: "catalog.category_visibility_changed",
             EntityType: "Category",
@@ -357,6 +365,8 @@ internal sealed class CategoryAdminService(
         {
             return Result<AdminCategorySummaryDto>.Failure(Error.Conflict("catalog.concurrency", "This category changed concurrently. Reload and try again."));
         }
+
+        await _cacheInvalidator.InvalidateCategoriesAsync("CategoryArchived", cancellationToken);
 
         await _auditWriter.WriteAsync(new AuditEntry(
             Action: "catalog.category_archived",
@@ -425,6 +435,8 @@ internal sealed class CategoryAdminService(
         {
             return Result<AdminCategorySummaryDto>.Failure(Error.Conflict("catalog.concurrency", "This category changed concurrently. Reload and try again."));
         }
+
+        await _cacheInvalidator.InvalidateCategoriesAsync("CategoryRestored", cancellationToken);
 
         await _auditWriter.WriteAsync(new AuditEntry(
             Action: "catalog.category_restored",

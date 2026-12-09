@@ -27,12 +27,15 @@ internal sealed class CartProductCatalog(CatalogDbContext context) : ICartProduc
                 VariantId = (Guid?)variant.Id,
                 UnitPrice = variant.PriceOverride ?? product.DiscountPrice ?? product.BasePrice,
                 OfferIsActive = (bool?)variant.IsActive ?? true,
-                StockQuantity = (int?)variant.StockQuantity
+                StockQuantity = (int?)variant.StockQuantity,
+                VariantSize = (string?)variant.Size,
+                VariantColor = (string?)variant.Color
             }).ToListAsync(cancellationToken);
 
         return rows.GroupBy(row => new { row.Id, row.Name, row.IsActive, row.ImageUrl })
             .ToDictionary(group => group.Key.Id, group => new CartProduct(group.Key.Id, group.Key.Name,
                 group.Key.ImageUrl, group.Key.IsActive, group.Select(row =>
-                    new CartProductOffer(row.VariantId, row.UnitPrice, row.OfferIsActive, row.StockQuantity)).ToArray()));
+                    new CartProductOffer(row.VariantId, row.UnitPrice, row.OfferIsActive, row.StockQuantity,
+                        row.VariantSize, row.VariantColor)).ToArray()));
     }
 }
