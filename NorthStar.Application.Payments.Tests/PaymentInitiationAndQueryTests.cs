@@ -105,4 +105,73 @@ public sealed class PaymentInitiationAndQueryTests
         Assert.True(admin.IsSuccess);
         Assert.Equal(initiated.PaymentId, admin.Value.Id);
     }
+
+    [Fact]
+    public async Task CashOnDelivery_payment_creation_confirmation_and_Stripe_isolation_work_correctly()
+    {
+        await using var harness = new PaymentsApplicationHarness();
+        var order = harness.SeedOrder(subtotal: 100m, discountAmount: 0m, shippingCost: 0m, taxAmount: 8m);
+        var codSnapshot = order with { PaymentMethod = PaymentMethod.CashOnDelivery };
+
+        // 1. Create COD payment locally without calling Stripe gateway
+        var created = await harness.Sender.Send(new CreateCashOnDeliveryPaymentCommand(codSnapshot, "idem-cod-1"));
+        Assert.True(created.IsSuccess);
+        Assert.Equal(PaymentMethod.CashOnDelivery, created.Value.PaymentMethod);
+        Assert.Equal("cash_on_delivery", created.Value.Provider);
+        Assert.Equal("pending", created.Value.Status);
+        Assert.Equal(0, harness.Gateway.CreateSessionCalls);
+
+        // 2. COD order must NEVER enter Stripe checkout session creation
+        var stripeAttempt = await harness.Sender.Send(new InitiateCheckoutPaymentForOrderCommand(order.OrderId, "customer-1"));
+        Assert.False(stripeAttempt.IsSuccess);
+        Assert.Contains(stripeAttempt.Errors, e => e.Code == PaymentsErrors.CodStripeNotAllowed.Code);
+        Assert.Equal(0, harness.Gateway.CreateSessionCalls);
+
+        // 3. Confirm COD cash collection succeeds and transitions Payment -> Succeeded
+        var confirmed = await harness.Sender.Send(new ConfirmCashOnDeliveryPaymentCommand(
+            order.OrderId, 108m, "USD", "staff-1", "Collected by courier"));
+        Assert.True(confirmed.IsSuccess);
+        Assert.Equal("succeeded", confirmed.Value.Status);
+        Assert.Equal(PaymentMethod.CashOnDelivery, confirmed.Value.PaymentMethod);
+
+        // 4. Duplicate cash collection confirmation is rejected
+        var duplicate = await harness.Sender.Send(new ConfirmCashOnDeliveryPaymentCommand(
+            order.OrderId, 108m, "USD", "staff-1", "Duplicate click"));
+        Assert.False(duplicate.IsSuccess);
+        Assert.Contains(duplicate.Errors, e => e.Code == PaymentsErrors.PaymentAlreadyConfirmed.Code);
+
+        // 5. Stripe online refund API cannot be invoked on COD payments
+        var refundAttempt = await harness.Sender.Send(new RefundOrderPaymentCommand(
+            order.OrderId, confirmed.Value.PaymentReference, 108m, "USD", "Return", "ref-cod-1"));
+        Assert.False(refundAttempt.IsSuccess);
+        Assert.Contains(refundAttempt.Errors, e => e.Code == PaymentsErrors.RefundNotAllowed.Code);
+    }
+
+    [Fact]
+    public async Task ConfirmCashOnDeliveryPayment_rejects_Stripe_and_cancelled_COD_payments()
+    {
+        await using var harness = new PaymentsApplicationHarness();
+        var stripeOrder = harness.SeedOrder(subtotal: 80m, discountAmount: 0m, shippingCost: 0m, taxAmount: 6.40m);
+        var initiatedStripe = await harness.Sender.Send(new InitiateCheckoutPaymentForOrderCommand(stripeOrder.OrderId, "customer-1"));
+        Assert.True(initiatedStripe.IsSuccess);
+
+        var codConfirmOnStripe = await harness.Sender.Send(new ConfirmCashOnDeliveryPaymentCommand(
+            stripeOrder.OrderId, 86.40m, "USD", "staff-1"));
+        Assert.False(codConfirmOnStripe.IsSuccess);
+        Assert.Contains(codConfirmOnStripe.Errors, e => e.Code == PaymentsErrors.CodPaymentRequired.Code);
+
+        var codOrder = harness.SeedOrder(subtotal: 50m, discountAmount: 0m, shippingCost: 0m, taxAmount: 4m);
+        var codCreated = await harness.Sender.Send(new CreateCashOnDeliveryPaymentCommand(
+            codOrder with { PaymentMethod = PaymentMethod.CashOnDelivery }, "idem-cod-cancel"));
+        Assert.True(codCreated.IsSuccess);
+
+        var cancelled = await harness.Sender.Send(new CancelOrderPaymentCommand(codOrder.OrderId, codCreated.Value.PaymentReference, "Cancelled before delivery"));
+        Assert.True(cancelled.IsSuccess);
+        Assert.Equal(0, harness.Gateway.ExpireSessionCalls);
+
+        var confirmAfterCancel = await harness.Sender.Send(new ConfirmCashOnDeliveryPaymentCommand(
+            codOrder.OrderId, 54m, "USD", "staff-1"));
+        Assert.False(confirmAfterCancel.IsSuccess);
+        Assert.Contains(confirmAfterCancel.Errors, e => e.Code == PaymentsErrors.InvalidStatusTransition.Code);
+    }
 }

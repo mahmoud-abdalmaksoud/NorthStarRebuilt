@@ -48,7 +48,8 @@ public sealed record OrderSummaryDto(
     DateTime? ShippedAt,
     DateTime? DeliveredAt,
     DateTime? CancelledAt,
-    DateTime? RefundedAt);
+    DateTime? RefundedAt,
+    PaymentMethod PaymentMethod = PaymentMethod.Stripe);
 
 public sealed record OrderDetailsDto(
     Guid Id,
@@ -84,7 +85,8 @@ public sealed record OrderDetailsDto(
     DateTime? DeliveredAt,
     DateTime? CancelledAt,
     DateTime? RefundedAt,
-    IReadOnlyList<OrderItemDto> Items);
+    IReadOnlyList<OrderItemDto> Items,
+    PaymentMethod PaymentMethod = PaymentMethod.Stripe);
 
 public sealed record CustomerOrderSearch(
     string CustomerId,

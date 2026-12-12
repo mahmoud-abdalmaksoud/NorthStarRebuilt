@@ -41,7 +41,13 @@ internal sealed class StartOrderProcessingCommandHandler(
             if (order is null)
                 return Result<OrderDetailsDto>.Failure(OrdersErrors.OrderNotFound);
 
-            if (order.Status != OrderStatus.Paid || order.PaymentStatus != PaymentStatus.Captured)
+            var canStartProcessing =
+                (order.Status == OrderStatus.Paid && order.PaymentStatus == PaymentStatus.Captured) ||
+                (order.PaymentMethod == PaymentMethod.CashOnDelivery &&
+                 order.Status == OrderStatus.PendingPayment &&
+                 order.PaymentStatus == PaymentStatus.Pending);
+
+            if (!canStartProcessing)
                 return Result<OrderDetailsDto>.Failure(OrdersErrors.InvalidStatusTransition);
 
             order.StartProcessing(timeProvider.GetUtcNow().UtcDateTime);
@@ -203,6 +209,9 @@ internal sealed class RefundOrderCommandHandler(
         var snapshot = await readRepository.GetByIdAsync(request.OrderId, cancellationToken);
         if (snapshot is null)
             return Result<OrderDetailsDto>.Failure(OrdersErrors.OrderNotFound);
+
+        if (snapshot.PaymentMethod == PaymentMethod.CashOnDelivery)
+            return Result<OrderDetailsDto>.Failure(OrdersErrors.CodRefundNotAllowed);
 
         if (!IsRefundableStatus(snapshot.Status) || snapshot.PaymentStatus != PaymentStatus.Captured ||
             string.IsNullOrWhiteSpace(snapshot.PaymentIntentId))

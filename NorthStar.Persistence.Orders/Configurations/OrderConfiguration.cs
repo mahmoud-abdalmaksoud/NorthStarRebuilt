@@ -13,6 +13,7 @@ internal sealed class OrderConfiguration : IEntityTypeConfiguration<Order>
         {
             table.HasCheckConstraint("CK_Orders_Id", "[Id] <> '00000000-0000-0000-0000-000000000000'");
             table.HasCheckConstraint("CK_Orders_Status", "[Status] IN (1, 2, 3, 4, 5, 6, 7, 8)");
+            table.HasCheckConstraint("CK_Orders_PaymentMethod", "[PaymentMethod] IN (1, 2)");
             table.HasCheckConstraint("CK_Orders_PaymentStatus", "[PaymentStatus] IN (1, 2, 3, 4, 5, 6)");
             table.HasCheckConstraint("CK_Orders_Amounts",
                 "[Subtotal] >= 0 AND [DiscountAmount] >= 0 AND [DiscountAmount] <= [Subtotal] AND [ShippingCost] >= 0 AND [TaxAmount] >= 0 AND [TotalAmount] >= 0");
@@ -26,6 +27,7 @@ internal sealed class OrderConfiguration : IEntityTypeConfiguration<Order>
             .HasMaxLength(CustomerId.MaxLength).UseCollation("Latin1_General_100_BIN2").IsRequired();
 
         builder.Property(o => o.Status).HasConversion<int>().IsRequired();
+        builder.Property(o => o.PaymentMethod).HasConversion<int>().HasDefaultValue(Domain.Orders.Enums.PaymentMethod.Stripe).IsRequired();
         builder.Property(o => o.PaymentStatus).HasConversion<int>().IsRequired();
 
         builder.OwnsOne(o => o.ShippingAddress, address =>

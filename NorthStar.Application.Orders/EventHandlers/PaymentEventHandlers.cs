@@ -42,6 +42,44 @@ public sealed class PaymentEventHandlers(
         if (orderSnapshot.Status == OrderStatus.Refunded)
             return;
 
+        // Cash on Delivery payments are settled directly via staff confirmation after delivery; never auto-refund via Stripe.
+        if (orderSnapshot.PaymentMethod == PaymentMethod.CashOnDelivery ||
+            string.Equals(notification.Provider, "cash_on_delivery", StringComparison.OrdinalIgnoreCase))
+        {
+            if (orderSnapshot.Status == OrderStatus.Delivered && orderSnapshot.PaymentStatus == PaymentStatus.Pending)
+            {
+                Money codPaidMoney;
+                try
+                {
+                    codPaidMoney = Money.From(notification.Amount, Currency.From(notification.Currency));
+                }
+                catch (ArgumentException)
+                {
+                    return;
+                }
+
+                await executor.ExecuteAsync(async ct =>
+                {
+                    var order = await orderRepository.GetForUpdateAsync(OrderId.From(orderSnapshot.Id), ct);
+                    if (order is null ||
+                        order.PaymentMethod != PaymentMethod.CashOnDelivery ||
+                        order.Status != OrderStatus.Delivered ||
+                        order.PaymentStatus != PaymentStatus.Pending)
+                    {
+                        return Result<bool>.Success(false);
+                    }
+
+                    var paymentRef = !string.IsNullOrWhiteSpace(order.PaymentIntentId)
+                        ? order.PaymentIntentId
+                        : notification.PaymentReference;
+                    order.ConfirmCashOnDeliveryPayment(paymentRef, codPaidMoney, timeProvider.GetUtcNow().UtcDateTime);
+                    return Result<bool>.Success(true);
+                }, cancellationToken);
+            }
+
+            return;
+        }
+
         if (orderSnapshot.Status is OrderStatus.Paid or OrderStatus.Processing or OrderStatus.Shipped or OrderStatus.Delivered)
         {
             // Defense-in-depth: if a second distinct payment session settled on an already-paid order, refund the duplicate charge.

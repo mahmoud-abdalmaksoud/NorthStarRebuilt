@@ -311,4 +311,84 @@ public sealed class CheckoutHandlerTests
         Assert.True(recovered.IsSuccess);
         Assert.Equal(OrderStatus.PendingPayment, recovered.Value.Order.Status);
     }
+
+    [Fact]
+    public async Task PlaceOrder_with_CashOnDelivery_bypasses_Stripe_gateway_fulfills_reservation_and_keeps_payment_pending()
+    {
+        await using var harness = new OrdersApplicationHarness();
+        harness.SeedProductInCart(catalogPrice: 60m, quantity: 2, availableStock: 10);
+
+        var result = await harness.Sender.Send(new PlaceOrderCommand(
+            "customer-1",
+            "idem-cod-001",
+            OrdersApplicationHarness.DefaultAddress(),
+            null,
+            "standard",
+            PaymentMethod: "cashOnDelivery"));
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(PaymentMethod.CashOnDelivery, result.Value.Order.PaymentMethod);
+        Assert.Equal(OrderStatus.PendingPayment, result.Value.Order.Status);
+        Assert.Equal(PaymentStatus.Pending, result.Value.Order.PaymentStatus);
+        Assert.Equal("cash_on_delivery", result.Value.Order.PaymentProvider);
+        Assert.Equal(PaymentMethod.CashOnDelivery, result.Value.Payment.PaymentMethod);
+        Assert.Equal("cash_on_delivery", result.Value.Payment.Provider);
+        Assert.Equal("pending", result.Value.Payment.Status);
+        Assert.Null(result.Value.Payment.CheckoutUrl);
+        Assert.Null(result.Value.Payment.SessionId);
+
+        // Must NOT invoke Stripe / IPaymentGateway
+        Assert.Equal(0, harness.PaymentGateway.CreateIntentCalls);
+        // Stock reserved and immediately committed/fulfilled so 15-min hold does not auto-cancel COD order
+        Assert.Equal(1, harness.InventoryReservations.ReserveCalls);
+        Assert.Equal(1, harness.InventoryReservations.FulfillCalls);
+        Assert.Equal(1, harness.Cart.ClearCalls);
+
+        // Duplicate idempotency replay with same payload returns cached COD order without duplicating
+        var replay = await harness.Sender.Send(new PlaceOrderCommand(
+            "customer-1",
+            "idem-cod-001",
+            OrdersApplicationHarness.DefaultAddress(),
+            null,
+            "standard",
+            PaymentMethod: "cashOnDelivery"));
+        Assert.True(replay.IsSuccess);
+        Assert.Equal(result.Value.Order.Id, replay.Value.Order.Id);
+        Assert.Single(harness.OrdersStore.Orders);
+
+        // Reusing idempotency key with a different payment method fails with hash mismatch
+        var mismatch = await harness.Sender.Send(new PlaceOrderCommand(
+            "customer-1",
+            "idem-cod-001",
+            OrdersApplicationHarness.DefaultAddress(),
+            null,
+            "standard",
+            PaymentMethod: "stripe"));
+        Assert.False(mismatch.IsSuccess);
+        Assert.Contains(mismatch.Errors, e => e.Code == OrdersErrors.IdempotencyKeyMismatch.Code);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("   ")]
+    [InlineData("bitcoin")]
+    [InlineData("paypal")]
+    [InlineData("1")]
+    public async Task Checkout_rejects_invalid_payment_methods(string invalidMethod)
+    {
+        await using var harness = new OrdersApplicationHarness();
+        harness.SeedProductInCart(catalogPrice: 60m, quantity: 1, availableStock: 5);
+
+        var validateRes = await harness.Sender.Send(new ValidateCheckoutCommand(
+            "customer-1", OrdersApplicationHarness.DefaultAddress(), null, "standard", PaymentMethod: invalidMethod));
+        Assert.False(validateRes.IsSuccess);
+        Assert.Contains(validateRes.Errors, e => e.Kind == ErrorKind.Validation && e.Field == "PaymentMethod");
+
+        var placeRes = await harness.Sender.Send(new PlaceOrderCommand(
+            "customer-1", $"idem-bad-{invalidMethod.Length}", OrdersApplicationHarness.DefaultAddress(), null, "standard", PaymentMethod: invalidMethod));
+        Assert.False(placeRes.IsSuccess);
+        Assert.Contains(placeRes.Errors, e => e.Kind == ErrorKind.Validation && e.Field == "PaymentMethod");
+        Assert.Equal(0, harness.PaymentGateway.CreateIntentCalls);
+        Assert.Empty(harness.OrdersStore.Orders);
+    }
 }

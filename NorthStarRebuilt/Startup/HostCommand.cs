@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using NorthStar.Application.Catalog.Abstractions;
 using NorthStar.Application.Common.Security;
 using NorthStar.Infrastructure.Admin.Auditing;
 using NorthStar.Infrastructure.Auth;
@@ -26,6 +27,7 @@ internal sealed class HostCommand
     private const string ProvisionRoles = "--provision-auth-roles";
     private const string ProvisionAdmin = "--provision-auth-admin";
     private const string ProvisionStaffAdmin = "--provision-staff-admin";
+    private const string ReindexProducts = "--reindex-products";
 
     private readonly string? _command;
 
@@ -93,6 +95,9 @@ internal sealed class HostCommand
             case ProvisionStaffAdmin:
                 await ProvisionAuthAsync(app, _command);
                 return true;
+            case ReindexProducts:
+                await ReindexProductsAsync(app);
+                return true;
             default:
                 return false;
         }
@@ -102,7 +107,18 @@ internal sealed class HostCommand
         InitializeAuth or InitializeAudit or InitializeCatalog or
         InitializeCart or InitializeWishlist or InitializeInventory or
         InitializeOrders or InitializePayments or InitializeLogging or
-        ProvisionRoles or ProvisionAdmin or ProvisionStaffAdmin;
+        ProvisionRoles or ProvisionAdmin or ProvisionStaffAdmin or
+        ReindexProducts;
+
+    private static async Task ReindexProductsAsync(WebApplication app)
+    {
+        await using var scope = app.Services.CreateAsyncScope();
+        var indexer = scope.ServiceProvider.GetService<IProductSearchIndexer>()
+            ?? throw new InvalidOperationException("Elasticsearch product search is disabled. Enable Elasticsearch:Enabled to reindex.");
+        var result = await indexer.ReindexAllAsync(app.Lifetime.ApplicationStopping);
+        Console.WriteLine(
+            $"Elasticsearch reindex complete. Index={result.IndexName}, Alias={result.AliasName}, Indexed={result.IndexedCount}, Failed={result.FailedCount}, ElapsedMs={result.ElapsedMilliseconds}");
+    }
 
     private static async Task MigrateDevelopmentDatabaseAsync<TDbContext>(
         WebApplication app,

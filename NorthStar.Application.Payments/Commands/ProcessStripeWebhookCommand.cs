@@ -193,6 +193,12 @@ internal sealed class ProcessStripeWebhookCommandHandler(
     private async Task<Result<TransitionOutcome>> ApplyEventToPaymentAsync(
         Payment payment, VerifiedWebhookEvent evt, DateTime processedAt, CancellationToken ct)
     {
+        if (payment.PaymentMethod == PaymentMethod.CashOnDelivery)
+        {
+            return Result<TransitionOutcome>.Success(new TransitionOutcome(
+                false, "Ignored Stripe webhook for Cash on Delivery payment."));
+        }
+
         return evt.Kind switch
         {
             WebhookEventKind.CheckoutSessionCompleted => await ApplyCheckoutSessionCompletedAsync(payment, evt, processedAt, ct),

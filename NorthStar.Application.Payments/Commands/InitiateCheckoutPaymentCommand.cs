@@ -67,6 +67,9 @@ internal sealed class InitiateCheckoutPaymentCoordinator(
         string? callerIdempotencyKey,
         CancellationToken cancellationToken)
     {
+        if (snapshot.PaymentMethod == Domain.Payments.Enums.PaymentMethod.CashOnDelivery)
+            return Result<InitiatedCheckoutPaymentDto>.Failure(PaymentsErrors.CodStripeNotAllowed);
+
         if (!snapshot.IsPayable)
             return Result<InitiatedCheckoutPaymentDto>.Failure(PaymentsErrors.OrderNotPayable);
 
@@ -90,6 +93,9 @@ internal sealed class InitiateCheckoutPaymentCoordinator(
         var existing = await paymentReadRepository.GetLatestByOrderIdAsync(snapshot.OrderId, cancellationToken);
         if (existing is not null)
         {
+            if (existing.PaymentMethod == Domain.Payments.Enums.PaymentMethod.CashOnDelivery)
+                return Result<InitiatedCheckoutPaymentDto>.Failure(PaymentsErrors.CodStripeNotAllowed);
+
             if (existing.Status is Domain.Payments.Enums.PaymentStatus.Succeeded or Domain.Payments.Enums.PaymentStatus.Processing)
                 return Result<InitiatedCheckoutPaymentDto>.Failure(PaymentsErrors.OrderNotPayable);
 
@@ -264,7 +270,8 @@ internal sealed class InitiateCheckoutPaymentCoordinator(
         payment.Status.ToString().ToLowerInvariant(),
         payment.Amount.Amount,
         payment.Currency.Code,
-        payment.ExpiresAt);
+        payment.ExpiresAt,
+        payment.PaymentMethod);
 }
 
 internal sealed class InitiateCheckoutPaymentForOrderCommandHandler(

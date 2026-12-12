@@ -18,6 +18,7 @@ public sealed class Payment : PaymentsAggregateRoot
     public const int CheckoutUrlMaxLength = 2048;
     public const int FailureCodeMaxLength = 128;
     public const int ReasonMaxLength = 500;
+    public const string CashOnDeliveryProvider = "cash_on_delivery";
 
     public const string AmountFieldName = nameof(_amount);
 
@@ -37,11 +38,14 @@ public sealed class Payment : PaymentsAggregateRoot
         string customerId,
         string provider,
         Money amount,
-        DateTime utcNow)
+        DateTime utcNow,
+        PaymentMethod paymentMethod = PaymentMethod.Stripe)
     {
         var validatedId = PaymentId.From(id.Value);
         if (orderId == Guid.Empty)
             throw new ArgumentException("OrderId cannot be empty.", nameof(orderId));
+        if (!Enum.IsDefined(paymentMethod))
+            throw new ArgumentOutOfRangeException(nameof(paymentMethod), "Unsupported payment method.");
 
         var validatedOrderNumber = ValidateRequiredText(orderNumber, OrderNumberMaxLength, nameof(orderNumber));
         var validatedCustomerId = ValidateRequiredText(customerId, CustomerIdMaxLength, nameof(customerId));
@@ -57,6 +61,7 @@ public sealed class Payment : PaymentsAggregateRoot
         OrderNumber = validatedOrderNumber;
         CustomerId = validatedCustomerId;
         Provider = validatedProvider;
+        PaymentMethod = paymentMethod;
         Status = PaymentStatus.Pending;
         Currency = validatedMoney.Currency;
         _amount = validatedMoney.Amount;
@@ -71,6 +76,7 @@ public sealed class Payment : PaymentsAggregateRoot
     public string OrderNumber { get; private set; }
     public string CustomerId { get; private set; }
     public string Provider { get; private set; }
+    public PaymentMethod PaymentMethod { get; private set; }
     public PaymentStatus Status { get; private set; }
     public Currency Currency { get; private set; }
 
@@ -104,11 +110,15 @@ public sealed class Payment : PaymentsAggregateRoot
         string customerId,
         string provider,
         Money amount,
-        DateTime utcNow) =>
-        new(id, orderId, orderNumber, customerId, provider, amount, utcNow);
+        DateTime utcNow,
+        PaymentMethod paymentMethod = PaymentMethod.Stripe) =>
+        new(id, orderId, orderNumber, customerId, provider, amount, utcNow, paymentMethod);
 
     public bool IsSessionActive(DateTime utcNow)
     {
+        if (PaymentMethod == PaymentMethod.CashOnDelivery)
+            return false;
+
         var normalizedNow = EnsureUtc(utcNow);
         return Status == PaymentStatus.Pending &&
                !string.IsNullOrWhiteSpace(ExternalSessionId) &&
@@ -129,6 +139,9 @@ public sealed class Payment : PaymentsAggregateRoot
         string? paymentIntentId,
         DateTime utcNow)
     {
+        if (PaymentMethod == PaymentMethod.CashOnDelivery)
+            throw new InvalidOperationException("Cannot attach an online checkout session to a Cash on Delivery payment.");
+
         EnsureStatus(PaymentStatus.Pending, "attach a checkout session");
 
         var normalizedSessionId = ValidateRequiredText(sessionId, ExternalIdMaxLength, nameof(sessionId));

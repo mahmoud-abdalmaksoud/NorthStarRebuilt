@@ -41,6 +41,19 @@ public sealed class ProductsController(ISender sender, IAuthoritativeStockReader
         return Ok(new PagedResult<ProductSummaryDto>(adjusted, result.Value.Page, result.Value.PageSize, result.Value.TotalCount));
     }
 
+    [HttpGet("autocomplete")]
+    [EnableRateLimiting(AuthPolicies.CatalogSearchRateLimit)]
+    [ResponseCache(
+        Location = ResponseCacheLocation.Any,
+        Duration = 30,
+        VaryByQueryKeys = new[] { "*" })]
+    [ProducesResponseType<IReadOnlyList<Application.Catalog.Abstractions.ProductSuggestionDto>>(200)]
+    public async Task<IActionResult> Autocomplete(
+        [FromQuery] string? q,
+        [FromQuery] int limit = 8,
+        CancellationToken cancellationToken = default) =>
+        Respond(await sender.Send(new AutocompleteProducts(q, limit), cancellationToken));
+
     [HttpGet("{productId:guid}")]
     [ProductEtag]
     [ResponseCache(

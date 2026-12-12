@@ -65,5 +65,6 @@ internal static class OrderMapper
         order.DeliveredAt,
         order.CancelledAt,
         order.RefundedAt,
-        order.Items.Select(ToDto).ToArray());
+        order.Items.Select(ToDto).ToArray(),
+        order.PaymentMethod);
 }

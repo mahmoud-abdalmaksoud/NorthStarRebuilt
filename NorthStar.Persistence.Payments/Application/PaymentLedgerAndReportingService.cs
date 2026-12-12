@@ -164,7 +164,8 @@ internal sealed class PaymentLedgerAndReportingService(
             captured - refunded,
             hasExceptions,
             transactions.Select(MapTx).ToArray(),
-            refundOps.Select(MapRefundOp).ToArray());
+            refundOps.Select(MapRefundOp).ToArray(),
+            primary?.PaymentMethod.ToString());
     }
 
     public async Task<ConfirmedRevenueAnalyticsDto> GetConfirmedRevenueAnalyticsAsync(

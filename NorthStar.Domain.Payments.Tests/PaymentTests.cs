@@ -163,4 +163,41 @@ public sealed class PaymentTests
         Assert.True(expired.MarkExpired(Now.AddMinutes(31)));
         Assert.Throws<InvalidOperationException>(() => expired.MarkSucceeded("pi_late", Money.From(155.52m, Currency.Usd), Now.AddMinutes(32)));
     }
+
+    [Fact]
+    public void CashOnDelivery_payment_rejects_checkout_sessions_and_supports_cash_confirmation_or_cancellation()
+    {
+        var payment = Payment.Create(
+            PaymentId.New(),
+            Guid.NewGuid(),
+            "ORD-20261211-COD1",
+            "customer-cod",
+            Payment.CashOnDeliveryProvider,
+            Money.From(95.00m, Currency.Usd),
+            Now,
+            PaymentMethod.CashOnDelivery);
+
+        Assert.Equal(PaymentMethod.CashOnDelivery, payment.PaymentMethod);
+        Assert.Equal(Payment.CashOnDeliveryProvider, payment.Provider);
+        Assert.Equal(PaymentStatus.Pending, payment.Status);
+        Assert.False(payment.IsSessionActive(Now));
+        Assert.Throws<InvalidOperationException>(() =>
+            payment.AttachCheckoutSession("cs_bad", "https://checkout.stripe.com/c/pay/cs_bad", Now.AddMinutes(30), null, Now.AddSeconds(1)));
+
+        Assert.True(payment.MarkSucceeded($"cod-{payment.Id.Value:N}", Money.From(95.00m, Currency.Usd), Now.AddDays(1)));
+        Assert.Equal(PaymentStatus.Succeeded, payment.Status);
+        Assert.Equal(Now.AddDays(1), payment.CompletedAt);
+
+        var cancelledCod = Payment.Create(
+            PaymentId.New(),
+            Guid.NewGuid(),
+            "ORD-20261211-COD2",
+            "customer-cod",
+            Payment.CashOnDeliveryProvider,
+            Money.From(50.00m, Currency.Usd),
+            Now,
+            PaymentMethod.CashOnDelivery);
+        Assert.True(cancelledCod.MarkCancelled("Order cancelled before delivery", Now.AddMinutes(5)));
+        Assert.Equal(PaymentStatus.Cancelled, cancelledCod.Status);
+    }
 }

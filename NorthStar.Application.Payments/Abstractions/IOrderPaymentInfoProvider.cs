@@ -1,3 +1,5 @@
+using NorthStar.Domain.Payments.Enums;
+
 namespace NorthStar.Application.Payments.Abstractions;
 
 public sealed record OrderPaymentLineItem(
@@ -21,7 +23,8 @@ public sealed record OrderPaymentSnapshot(
     string? ShippingMethodName,
     DateTime? ReservationExpiresAtUtc,
     IReadOnlyList<OrderPaymentLineItem> Items,
-    string? CustomerEmail = null);
+    string? CustomerEmail = null,
+    PaymentMethod PaymentMethod = PaymentMethod.Stripe);
 
 /// <summary>
 /// Read-only lookup implemented by Orders so Payments can validate orders and trusted server-side

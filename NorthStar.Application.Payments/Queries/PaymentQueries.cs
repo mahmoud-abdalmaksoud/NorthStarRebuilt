@@ -28,7 +28,8 @@ public sealed record PaymentDto(
     DateTime? FailedAt,
     DateTime? ExpiredAt,
     DateTime? CancelledAt,
-    DateTime? RefundedAt);
+    DateTime? RefundedAt,
+    PaymentMethod PaymentMethod = PaymentMethod.Stripe);
 
 public sealed record CheckoutSessionStatusDto(
     Guid PaymentId,
@@ -93,7 +94,8 @@ internal static class PaymentMapper
         payment.FailedAt,
         payment.ExpiredAt,
         payment.CancelledAt,
-        payment.RefundedAt);
+        payment.RefundedAt,
+        payment.PaymentMethod);
 }
 
 internal sealed class GetPaymentByOrderIdQueryHandler(IPaymentReadRepository readRepository)

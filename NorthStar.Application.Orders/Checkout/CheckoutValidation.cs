@@ -1,10 +1,41 @@
 using FluentValidation;
+using NorthStar.Domain.Orders.Enums;
 using NorthStar.Domain.Orders.ValueObjects;
 
 namespace NorthStar.Application.Orders.Checkout;
 
 internal static class CheckoutValidation
 {
+    internal static bool TryParsePaymentMethod(string? raw, out PaymentMethod method)
+    {
+        if (raw is null)
+        {
+            method = PaymentMethod.Stripe;
+            return true;
+        }
+
+        var trimmed = raw.Trim();
+        if (string.Equals(trimmed, nameof(PaymentMethod.Stripe), StringComparison.OrdinalIgnoreCase))
+        {
+            method = PaymentMethod.Stripe;
+            return true;
+        }
+
+        if (string.Equals(trimmed, nameof(PaymentMethod.CashOnDelivery), StringComparison.OrdinalIgnoreCase))
+        {
+            method = PaymentMethod.CashOnDelivery;
+            return true;
+        }
+
+        method = default;
+        return false;
+    }
+
+    internal static IRuleBuilderOptions<T, string?> PaymentMethodRule<T>(this IRuleBuilder<T, string?> rule) =>
+        rule.Must(raw => TryParsePaymentMethod(raw, out _))
+            .WithErrorCode(OrdersErrors.InvalidPaymentMethod.Code)
+            .WithMessage(OrdersErrors.InvalidPaymentMethod.Message);
+
     internal static IRuleBuilderOptions<T, string> CustomerIdRule<T>(this IRuleBuilder<T, string> rule) =>
         rule.NotEmpty()
             .MaximumLength(CustomerId.MaxLength)

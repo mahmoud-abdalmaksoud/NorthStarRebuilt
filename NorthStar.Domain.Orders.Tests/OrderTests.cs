@@ -235,4 +235,72 @@ public sealed class OrderTests
         Assert.Throws<ArgumentException>(() => OrderNumber.Generate(Now, Guid.Empty));
         Assert.Throws<ArgumentOutOfRangeException>(() => OrderNumber.Generate(default, Guid.NewGuid()));
     }
+
+    [Fact]
+    public void CashOnDelivery_lifecycle_keeps_payment_pending_until_delivered_cash_confirmation_and_rejects_invalid_operations()
+    {
+        var id = OrderId.New();
+        var codOrder = Order.Create(
+            id,
+            OrderNumber.Generate(Now, id.Value),
+            CustomerId.From("customer-cod"),
+            [SampleItem(price: 50m, qty: 2)],
+            SampleAddress(),
+            billingAddress: null,
+            ShippingSelection.Create("standard", "Standard Shipping", Money.From(9.99m, Usd)),
+            Money.Zero(Usd),
+            Money.From(8.00m, Usd),
+            null,
+            Now,
+            PaymentMethod.CashOnDelivery);
+
+        Assert.Equal(PaymentMethod.CashOnDelivery, codOrder.PaymentMethod);
+        Assert.Equal(OrderStatus.PendingPayment, codOrder.Status);
+        Assert.Equal(PaymentStatus.Pending, codOrder.PaymentStatus);
+        Assert.Null(codOrder.PaidAt);
+
+        // COD order cannot be marked paid via online MarkAsPaid nor confirmed before delivery
+        Assert.Throws<InvalidOperationException>(() => codOrder.MarkAsPaid("pi_bad", codOrder.TotalAmount, Now.AddMinutes(1)));
+        Assert.Throws<InvalidOperationException>(() => codOrder.ConfirmCashOnDeliveryPayment("cod-1", codOrder.TotalAmount, Now.AddMinutes(1)));
+
+        // COD order can enter Processing, Shipped, and Delivered while PaymentStatus stays Pending
+        codOrder.StartProcessing(Now.AddMinutes(2));
+        Assert.Equal(OrderStatus.Processing, codOrder.Status);
+        Assert.Equal(PaymentStatus.Pending, codOrder.PaymentStatus);
+        Assert.Throws<InvalidOperationException>(() => codOrder.ConfirmCashOnDeliveryPayment("cod-1", codOrder.TotalAmount, Now.AddMinutes(3)));
+
+        codOrder.MarkAsShipped("LocalCourier", "TRK-COD-1", Now.AddHours(1));
+        Assert.Equal(OrderStatus.Shipped, codOrder.Status);
+        Assert.Equal(PaymentStatus.Pending, codOrder.PaymentStatus);
+        Assert.Throws<InvalidOperationException>(() => codOrder.ConfirmCashOnDeliveryPayment("cod-1", codOrder.TotalAmount, Now.AddHours(2)));
+
+        codOrder.MarkAsDelivered(Now.AddDays(1));
+        Assert.Equal(OrderStatus.Delivered, codOrder.Status);
+        Assert.Equal(PaymentStatus.Pending, codOrder.PaymentStatus);
+
+        // Wrong amount rejected
+        Assert.Throws<InvalidOperationException>(() =>
+            codOrder.ConfirmCashOnDeliveryPayment("cod-1", Money.From(codOrder.TotalAmount.Amount - 1m, Usd), Now.AddDays(1).AddMinutes(1)));
+
+        // Confirm cash collection after delivery -> PaymentStatus becomes Captured and PaidAt is set
+        codOrder.ClearDomainEvents();
+        codOrder.ConfirmCashOnDeliveryPayment("cod-1", codOrder.TotalAmount, Now.AddDays(1).AddMinutes(5));
+        Assert.Equal(OrderStatus.Delivered, codOrder.Status);
+        Assert.Equal(PaymentStatus.Captured, codOrder.PaymentStatus);
+        Assert.Equal(Now.AddDays(1).AddMinutes(5), codOrder.PaidAt);
+        Assert.IsType<OrderPaidDomainEvent>(Assert.Single(codOrder.DomainEvents));
+
+        // Duplicate cash confirmation rejected
+        Assert.Throws<InvalidOperationException>(() =>
+            codOrder.ConfirmCashOnDeliveryPayment("cod-1", codOrder.TotalAmount, Now.AddDays(1).AddMinutes(6)));
+
+        // Stripe order cannot use ConfirmCashOnDeliveryPayment
+        var stripeOrder = CreateSampleOrder();
+        stripeOrder.MarkAsPaid("pi_stripe", stripeOrder.TotalAmount, Now.AddMinutes(1));
+        stripeOrder.StartProcessing(Now.AddMinutes(2));
+        stripeOrder.MarkAsShipped("UPS", "1Z1", Now.AddMinutes(3));
+        stripeOrder.MarkAsDelivered(Now.AddMinutes(4));
+        Assert.Throws<InvalidOperationException>(() =>
+            stripeOrder.ConfirmCashOnDeliveryPayment("cod-bad", stripeOrder.TotalAmount, Now.AddMinutes(5)));
+    }
 }

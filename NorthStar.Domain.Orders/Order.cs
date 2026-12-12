@@ -50,13 +50,16 @@ public sealed class Order : OrdersAggregateRoot
         Money discountAmount,
         Money taxAmount,
         string? couponCode,
-        DateTime utcNow)
+        DateTime utcNow,
+        PaymentMethod paymentMethod = PaymentMethod.Stripe)
     {
         ArgumentNullException.ThrowIfNull(items);
         if (items.Count == 0)
             throw new ArgumentException("An order must contain at least one item.", nameof(items));
         ArgumentNullException.ThrowIfNull(shippingAddress);
         ArgumentNullException.ThrowIfNull(shippingMethod);
+        if (!Enum.IsDefined(paymentMethod))
+            throw new ArgumentOutOfRangeException(nameof(paymentMethod), "Unsupported payment method.");
 
         var validatedId = OrderId.From(id.Value);
         var validatedNumber = OrderNumber.From(orderNumber.Value);
@@ -95,6 +98,7 @@ public sealed class Order : OrdersAggregateRoot
         OrderNumber = validatedNumber;
         CustomerId = validatedCustomerId;
         Status = OrderStatus.PendingPayment;
+        PaymentMethod = paymentMethod;
         PaymentStatus = PaymentStatus.Pending;
         ShippingAddress = shippingAddress;
         BillingAddress = billingAddress;
@@ -116,6 +120,7 @@ public sealed class Order : OrdersAggregateRoot
     public OrderNumber OrderNumber { get; private set; }
     public CustomerId CustomerId { get; private set; }
     public OrderStatus Status { get; private set; }
+    public PaymentMethod PaymentMethod { get; private set; }
     public PaymentStatus PaymentStatus { get; private set; }
     public Address ShippingAddress { get; private set; }
     public Address? BillingAddress { get; private set; }
@@ -160,9 +165,10 @@ public sealed class Order : OrdersAggregateRoot
         Money discountAmount,
         Money taxAmount,
         string? couponCode,
-        DateTime utcNow) =>
+        DateTime utcNow,
+        PaymentMethod paymentMethod = PaymentMethod.Stripe) =>
         new(id, orderNumber, customerId, items, shippingAddress, billingAddress,
-            shippingMethod, discountAmount, taxAmount, couponCode, utcNow);
+            shippingMethod, discountAmount, taxAmount, couponCode, utcNow, paymentMethod);
 
     public void AttachReservation(Guid reservationId, DateTime expiresAt, DateTime utcNow)
     {
@@ -211,6 +217,9 @@ public sealed class Order : OrdersAggregateRoot
 
     public void MarkAsPaid(string paymentIntentId, Money paidAmount, DateTime utcNow)
     {
+        if (PaymentMethod == PaymentMethod.CashOnDelivery)
+            throw new InvalidOperationException("Cash on Delivery orders must be settled via cash collection confirmation after delivery.");
+
         EnsureStatus(OrderStatus.PendingPayment, "confirm payment");
         var normalizedIntentId = ValidateRequiredText(paymentIntentId, PaymentIntentIdMaxLength, nameof(paymentIntentId));
         if (PaymentIntentId is not null && !string.Equals(PaymentIntentId, normalizedIntentId, StringComparison.Ordinal))
@@ -232,6 +241,34 @@ public sealed class Order : OrdersAggregateRoot
         RaiseDomainEvent(new OrderPaidDomainEvent(Id, OrderNumber, CustomerId, normalizedIntentId, TotalAmount, normalizedNow));
     }
 
+    public void ConfirmCashOnDeliveryPayment(string paymentReference, Money collectedAmount, DateTime utcNow)
+    {
+        if (PaymentMethod != PaymentMethod.CashOnDelivery)
+            throw new InvalidOperationException("Cash collection confirmation is only permitted for Cash on Delivery orders.");
+
+        EnsureStatus(OrderStatus.Delivered, "confirm cash collection");
+
+        if (PaymentStatus == PaymentStatus.Captured)
+            throw new InvalidOperationException("Cash payment has already been confirmed for this order.");
+        if (PaymentStatus != PaymentStatus.Pending)
+            throw new InvalidOperationException($"Cannot confirm cash collection when payment status is '{PaymentStatus}'.");
+
+        var normalizedReference = ValidateRequiredText(paymentReference, PaymentIntentIdMaxLength, nameof(paymentReference));
+        var validatedCollectedAmount = ValidateCurrency(collectedAmount, Currency, nameof(collectedAmount));
+        if (validatedCollectedAmount.Amount != TotalAmount.Amount)
+            throw new InvalidOperationException(
+                $"Collected cash amount '{validatedCollectedAmount}' does not match order total '{TotalAmount}'.");
+
+        var normalizedNow = EnsureUtc(utcNow);
+        PaymentIntentId ??= normalizedReference;
+        PaymentStatus = PaymentStatus.Captured;
+        PaymentFailureReason = null;
+        PaidAt = normalizedNow;
+        Touch(normalizedNow);
+
+        RaiseDomainEvent(new OrderPaidDomainEvent(Id, OrderNumber, CustomerId, PaymentIntentId, TotalAmount, normalizedNow));
+    }
+
     public void MarkPaymentFailed(string reason, DateTime utcNow)
     {
         EnsureStatus(OrderStatus.PendingPayment, "record a payment failure");
@@ -248,9 +285,18 @@ public sealed class Order : OrdersAggregateRoot
 
     public void StartProcessing(DateTime utcNow)
     {
-        EnsureStatus(OrderStatus.Paid, "start processing");
-        if (PaymentStatus != PaymentStatus.Captured)
-            throw new InvalidOperationException("An order can only enter processing after payment has been captured.");
+        if (PaymentMethod == PaymentMethod.CashOnDelivery)
+        {
+            EnsureStatus(OrderStatus.PendingPayment, "start processing");
+            if (PaymentStatus != PaymentStatus.Pending)
+                throw new InvalidOperationException("A Cash on Delivery order can only enter processing while payment is pending.");
+        }
+        else
+        {
+            EnsureStatus(OrderStatus.Paid, "start processing");
+            if (PaymentStatus != PaymentStatus.Captured)
+                throw new InvalidOperationException("An order can only enter processing after payment has been captured.");
+        }
 
         var normalizedNow = EnsureUtc(utcNow);
         Status = OrderStatus.Processing;
@@ -290,7 +336,14 @@ public sealed class Order : OrdersAggregateRoot
 
     public void Cancel(string reason, DateTime utcNow)
     {
-        EnsureStatus(OrderStatus.PendingPayment, "cancel");
+        var canCancelCodProcessing =
+            PaymentMethod == PaymentMethod.CashOnDelivery &&
+            Status == OrderStatus.Processing &&
+            PaymentStatus == PaymentStatus.Pending;
+
+        if (!canCancelCodProcessing)
+            EnsureStatus(OrderStatus.PendingPayment, "cancel");
+
         var normalizedReason = ValidateRequiredText(reason, ReasonMaxLength, nameof(reason));
         var normalizedNow = EnsureUtc(utcNow);
 

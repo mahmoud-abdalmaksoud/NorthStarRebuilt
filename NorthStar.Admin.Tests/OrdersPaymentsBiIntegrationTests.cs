@@ -428,4 +428,254 @@ public sealed class OrdersPaymentsBiIntegrationTests
         Assert.Equal(5, readiness!.Modules.Count);
         Assert.Equal(1, readiness.OpenPaymentExceptions);
     }
+
+    [Fact]
+    public async Task CashOnDelivery_EndToEnd_CheckoutFulfillmentCashCollectionSecurityAndCancellation_WorkCorrectly()
+    {
+        await using var factory = new AdminApiTestFactory();
+        await factory.InitializeDatabaseAsync();
+
+        var (superClient, _, _, _) = await factory.CreateAuthenticatedStaffClientAsync(
+            "cod.super@northstar.test", "COD Super", StaffRoles.SuperAdmin);
+        var (orderMgrClient, _, _, _) = await factory.CreateAuthenticatedStaffClientAsync(
+            "cod.ordermgr@northstar.test", "COD Order Manager", StaffRoles.OrderManager);
+        var (analyticsClient, _, _, _) = await factory.CreateAuthenticatedStaffClientAsync(
+            "cod.analyst@northstar.test", "COD Analyst", StaffRoles.AnalyticsViewer);
+
+        // Register & sign in customer
+        var customerClient = factory.CreateClient();
+        using var regRes = await customerClient.PostAsJsonAsync("/api/auth/register", new
+        {
+            email = "cod.buyer@example.com",
+            password = "Customer-Password-123!@#",
+            fullName = "Amira COD"
+        });
+        regRes.EnsureSuccessStatusCode();
+
+        using var loginRes = await customerClient.PostAsJsonAsync("/api/auth/login", new
+        {
+            email = "cod.buyer@example.com",
+            password = "Customer-Password-123!@#"
+        });
+        loginRes.EnsureSuccessStatusCode();
+        var customerToken = (await loginRes.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("accessToken").GetString()!;
+        customerClient.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", customerToken);
+
+        // Seed product + warehouse + stock
+        using var prodRes = await superClient.PostAsJsonAsync("/api/catalog/admin/products", new
+        {
+            name = "Linen Overshirt",
+            description = "Breathable linen overshirt",
+            sku = "COD-SHIRT-01",
+            basePrice = 100.00m
+        });
+        prodRes.EnsureSuccessStatusCode();
+        var productId = (await prodRes.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("productId").GetGuid();
+
+        using var whRes = await superClient.PostAsJsonAsync("/api/warehouses", new
+        {
+            code = "WH-COD", name = "COD Hub", addressLine = "10 Nile Ave", city = "Cairo", stateOrProvince = "Cairo", postalCode = "11511", country = "Egypt"
+        });
+        whRes.EnsureSuccessStatusCode();
+        var whId = (await whRes.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
+
+        using var rcvRes = await superClient.PostAsJsonAsync("/api/inventory/receive", new
+        {
+            productId, warehouseId = whId, quantity = 10, reason = "Initial COD test stock"
+        });
+        rcvRes.EnsureSuccessStatusCode();
+
+        // Add item to customer cart
+        using var cartAdd = await customerClient.PostAsJsonAsync("/api/cart/items", new { productId, quantity = 2 });
+        cartAdd.EnsureSuccessStatusCode();
+
+        var address = new
+        {
+            recipientName = "Amira COD",
+            line1 = "10 Nile Ave",
+            line2 = (string?)null,
+            city = "Cairo",
+            stateOrProvince = "Cairo",
+            postalCode = "11511",
+            country = "Egypt",
+            phone = "+201000000000"
+        };
+
+        // 1. Invalid payment method is rejected with 400 Bad Request
+        using var badMethodReq = new HttpRequestMessage(HttpMethod.Post, "/api/checkout/place-order")
+        {
+            Content = JsonContent.Create(new
+            {
+                shippingAddress = address,
+                billingAddress = (object?)null,
+                shippingMethodCode = "standard",
+                paymentMethod = "bitcoin"
+            })
+        };
+        badMethodReq.Headers.Add("Idempotency-Key", "idem-cod-invalid");
+        using var badMethodRes = await customerClient.SendAsync(badMethodReq);
+        Assert.Equal(HttpStatusCode.BadRequest, badMethodRes.StatusCode);
+
+        // 2. Place COD order (even if client injects bogus paymentStatus/total fields, backend ignores them and sets Pending)
+        using var placeCodReq = new HttpRequestMessage(HttpMethod.Post, "/api/checkout/place-order")
+        {
+            Content = JsonContent.Create(new
+            {
+                shippingAddress = address,
+                billingAddress = (object?)null,
+                shippingMethodCode = "standard",
+                paymentMethod = "cashOnDelivery",
+                paymentStatus = "captured",
+                totalAmount = 1.00m
+            })
+        };
+        placeCodReq.Headers.Add("Idempotency-Key", "idem-cod-valid-1");
+        using var placeCodRes = await customerClient.SendAsync(placeCodReq);
+        Assert.Equal(HttpStatusCode.Created, placeCodRes.StatusCode);
+
+        var placedJson = await placeCodRes.Content.ReadFromJsonAsync<JsonElement>();
+        var codOrderId = placedJson.GetProperty("order").GetProperty("id").GetGuid();
+        Assert.Equal("cashOnDelivery", placedJson.GetProperty("order").GetProperty("paymentMethod").GetString());
+        Assert.Equal("pendingPayment", placedJson.GetProperty("order").GetProperty("status").GetString());
+        Assert.Equal("pending", placedJson.GetProperty("order").GetProperty("paymentStatus").GetString());
+        Assert.Equal("cash_on_delivery", placedJson.GetProperty("payment").GetProperty("provider").GetString());
+        Assert.Equal("cashOnDelivery", placedJson.GetProperty("payment").GetProperty("paymentMethod").GetString());
+        Assert.True(placedJson.GetProperty("payment").GetProperty("checkoutUrl").ValueKind == JsonValueKind.Null);
+        Assert.True(placedJson.GetProperty("payment").GetProperty("sessionId").ValueKind == JsonValueKind.Null);
+
+        // 3. COD order must NOT enter Stripe Checkout Session creation
+        using var stripeSessionAttempt = await customerClient.PostAsync($"/api/payments/orders/{codOrderId:D}/checkout-session", null);
+        Assert.Equal(HttpStatusCode.Conflict, stripeSessionAttempt.StatusCode);
+        var stripeErrBody = await stripeSessionAttempt.Content.ReadAsStringAsync();
+        Assert.Contains("payments.cod_stripe_not_allowed", stripeErrBody);
+
+        // 4. Customer and read-only staff CANNOT confirm cash collection
+        using var customerConfirmAttempt = await customerClient.PostAsJsonAsync($"/api/admin/orders/{codOrderId:D}/confirm-cod-payment", new { notes = "self-paid" });
+        Assert.True(customerConfirmAttempt.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden);
+
+        using var analystConfirmAttempt = await analyticsClient.PostAsJsonAsync($"/api/admin/orders/{codOrderId:D}/confirm-cod-payment", new { notes = "analyst" });
+        Assert.Equal(HttpStatusCode.Forbidden, analystConfirmAttempt.StatusCode);
+
+        // 5. Confirming cash BEFORE delivery is rejected with 409 Conflict
+        using var earlyConfirm = await orderMgrClient.PostAsJsonAsync($"/api/admin/orders/{codOrderId:D}/confirm-cod-payment", new { notes = "too early" });
+        Assert.Equal(HttpStatusCode.Conflict, earlyConfirm.StatusCode);
+
+        // 6. Staff processes, dispatches, and delivers COD order while PaymentStatus remains Pending throughout
+        var detail = await orderMgrClient.GetFromJsonAsync<AdminOrderDetailDto>($"/api/admin/orders/{codOrderId:D}", JsonOptions);
+        Assert.Equal(PaymentMethod.CashOnDelivery, detail!.PaymentMethod);
+        Assert.Contains("process", detail.PermittedActions);
+        Assert.DoesNotContain("confirm_cod_payment", detail.PermittedActions);
+        Assert.DoesNotContain("refund", detail.PermittedActions);
+
+        using var procRes = await orderMgrClient.PostAsync($"/api/admin/orders/{codOrderId:D}/process", null);
+        procRes.EnsureSuccessStatusCode();
+        var procDetail = await procRes.Content.ReadFromJsonAsync<AdminOrderDetailDto>(JsonOptions);
+        Assert.Equal(OrderStatus.Processing, procDetail!.Status);
+        Assert.Equal(PaymentStatus.Pending, procDetail.PaymentStatus);
+
+        var shipment = Assert.Single(procDetail.Shipments);
+        using var dispRes = await orderMgrClient.PostAsJsonAsync(
+            $"/api/admin/orders/{codOrderId:D}/shipments/{shipment.Id:D}/dispatch",
+            new { carrier = "LocalCourier", trackingNumber = "COD-TRK-001" });
+        dispRes.EnsureSuccessStatusCode();
+        var dispDetail = await dispRes.Content.ReadFromJsonAsync<AdminOrderDetailDto>(JsonOptions);
+        Assert.Equal(OrderStatus.Shipped, dispDetail!.Status);
+        Assert.Equal(PaymentStatus.Pending, dispDetail.PaymentStatus);
+
+        using var delivRes = await orderMgrClient.PostAsync(
+            $"/api/admin/orders/{codOrderId:D}/shipments/{shipment.Id:D}/deliver", null);
+        delivRes.EnsureSuccessStatusCode();
+        var delivDetail = await delivRes.Content.ReadFromJsonAsync<AdminOrderDetailDto>(JsonOptions);
+        Assert.Equal(OrderStatus.Delivered, delivDetail!.Status);
+        Assert.Equal(PaymentStatus.Pending, delivDetail.PaymentStatus);
+        Assert.Contains("confirm_cod_payment", delivDetail.PermittedActions);
+
+        // 7. Authorized OrderManager confirms cash collection -> PaymentStatus becomes Captured & ledger records Capture
+        using var confirmRes = await orderMgrClient.PostAsJsonAsync(
+            $"/api/admin/orders/{codOrderId:D}/confirm-cod-payment",
+            new { notes = "Collected cash receipt #8841" });
+        confirmRes.EnsureSuccessStatusCode();
+        var paidDetail = await confirmRes.Content.ReadFromJsonAsync<AdminOrderDetailDto>(JsonOptions);
+        Assert.Equal(OrderStatus.Delivered, paidDetail!.Status);
+        Assert.Equal(PaymentStatus.Captured, paidDetail.PaymentStatus);
+        Assert.NotNull(paidDetail.PaidAt);
+        Assert.DoesNotContain("confirm_cod_payment", paidDetail.PermittedActions);
+
+        var ledger = await orderMgrClient.GetFromJsonAsync<OrderPaymentLedgerDto>($"/api/admin/payments/orders/{codOrderId:D}", JsonOptions);
+        Assert.Equal("cash_on_delivery", ledger!.Provider);
+        Assert.Equal("CashOnDelivery", ledger.PaymentMethod);
+        Assert.Equal("Succeeded", ledger.Status);
+        Assert.Equal(paidDetail.TotalAmount, ledger.ConfirmedCapturedAmount);
+        Assert.Contains(ledger.Transactions, t => t.TransactionType == "Capture" && t.Provider == "cash_on_delivery");
+
+        // 8. Duplicate cash confirmation is rejected with 409 Conflict
+        using var dupConfirmRes = await orderMgrClient.PostAsJsonAsync(
+            $"/api/admin/orders/{codOrderId:D}/confirm-cod-payment",
+            new { notes = "Duplicate" });
+        Assert.Equal(HttpStatusCode.Conflict, dupConfirmRes.StatusCode);
+        Assert.Contains("orders.payment_already_confirmed", await dupConfirmRes.Content.ReadAsStringAsync());
+
+        // 9. Cancelled COD order: stock is restocked, local payment cancelled, cash confirmation rejected
+        using var cartAdd2 = await customerClient.PostAsJsonAsync("/api/cart/items", new { productId, quantity = 1 });
+        cartAdd2.EnsureSuccessStatusCode();
+
+        using var placeCod2Req = new HttpRequestMessage(HttpMethod.Post, "/api/checkout/place-order")
+        {
+            Content = JsonContent.Create(new
+            {
+                shippingAddress = address,
+                billingAddress = (object?)null,
+                shippingMethodCode = "standard",
+                paymentMethod = "cashOnDelivery"
+            })
+        };
+        placeCod2Req.Headers.Add("Idempotency-Key", "idem-cod-cancel-2");
+        using var placeCod2Res = await customerClient.SendAsync(placeCod2Req);
+        Assert.Equal(HttpStatusCode.Created, placeCod2Res.StatusCode);
+        var cancelOrderId = (await placeCod2Res.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("order").GetProperty("id").GetGuid();
+
+        using var cancelRes = await customerClient.PostAsJsonAsync($"/api/orders/{cancelOrderId:D}/cancel", new { reason = "Changed my mind" });
+        cancelRes.EnsureSuccessStatusCode();
+        var cancelledJson = await cancelRes.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("cancelled", cancelledJson.GetProperty("status").GetString());
+        Assert.Equal("cancelled", cancelledJson.GetProperty("paymentStatus").GetString());
+
+        using var confirmCancelledRes = await orderMgrClient.PostAsJsonAsync(
+            $"/api/admin/orders/{cancelOrderId:D}/confirm-cod-payment", new { notes = "Should fail" });
+        Assert.Equal(HttpStatusCode.Conflict, confirmCancelledRes.StatusCode);
+
+        var cancelledLedger = await orderMgrClient.GetFromJsonAsync<OrderPaymentLedgerDto>($"/api/admin/payments/orders/{cancelOrderId:D}", JsonOptions);
+        Assert.Equal("Cancelled", cancelledLedger!.Status);
+
+        // 10. Verify default checkout (omitted paymentMethod) remains Stripe (routes to Stripe gateway, never COD)
+        using var cartAdd3 = await customerClient.PostAsJsonAsync("/api/cart/items", new { productId, quantity = 1 });
+        cartAdd3.EnsureSuccessStatusCode();
+        using var placeDefaultReq = new HttpRequestMessage(HttpMethod.Post, "/api/checkout/place-order")
+        {
+            Content = JsonContent.Create(new
+            {
+                shippingAddress = address,
+                billingAddress = (object?)null,
+                shippingMethodCode = "standard"
+            })
+        };
+        placeDefaultReq.Headers.Add("Idempotency-Key", "idem-default-stripe-3");
+        using var placeDefaultRes = await customerClient.SendAsync(placeDefaultReq);
+        if (placeDefaultRes.StatusCode == HttpStatusCode.Created)
+        {
+            var defaultJson = await placeDefaultRes.Content.ReadFromJsonAsync<JsonElement>();
+            Assert.Equal("stripe", defaultJson.GetProperty("order").GetProperty("paymentMethod").GetString());
+        }
+        else
+        {
+            // When Stripe API key is unconfigured in AdminApiTestFactory, default checkout attempts Stripe (503) rather than COD.
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, placeDefaultRes.StatusCode);
+            await using var scope = factory.Services.CreateAsyncScope();
+            var ordersDb = scope.ServiceProvider.GetRequiredService<OrdersDbContext>();
+            var latestOrder = await ordersDb.Orders.AsNoTracking()
+                .SingleAsync(o => o.Id != OrderId.From(codOrderId) && o.Id != OrderId.From(cancelOrderId));
+            Assert.Equal(PaymentMethod.Stripe, latestOrder.PaymentMethod);
+            Assert.Equal(OrderStatus.PaymentFailed, latestOrder.Status);
+        }
+    }
 }

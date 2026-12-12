@@ -32,6 +32,10 @@ public sealed class InventoryEventHandlers(
                 if (order is null || order.Status != OrderStatus.PendingPayment)
                     return Result<bool>.Success(false);
 
+                // Cash on Delivery orders do not expire on online payment reservation timeouts.
+                if (order.PaymentMethod == PaymentMethod.CashOnDelivery)
+                    return Result<bool>.Success(false);
+
                 // Ignore stale expiration notifications if a newer reservation replaced the expired one.
                 if (order.ReservationId.HasValue && order.ReservationId.Value != notification.ReservationId)
                     return Result<bool>.Success(false);

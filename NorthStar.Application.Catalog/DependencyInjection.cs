@@ -22,6 +22,7 @@ public static class DependencyInjection
         services.AddApplicationCachingBehavior();
         services.AddValidatorsFromAssemblyContaining<CreateProductValidator>();
         services.TryAddSingleton<ICatalogCacheInvalidator, CatalogCacheInvalidator>();
+        services.TryAddSingleton<Abstractions.IProductSearchSynchronizer>(Abstractions.NullProductSearchSynchronizer.Instance);
         services.AddScoped<ProductCommandExecutor>();
         services.AddScoped<CatalogLookupCommandExecutor>();
         services.AddScoped<SkuAvailability>();

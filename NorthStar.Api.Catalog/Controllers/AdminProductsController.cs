@@ -42,6 +42,32 @@ public sealed class AdminProductsController(ISender sender, IAuditWriter auditWr
         Respond(await sender.Send(new ListAdminProductReviews(productId, page, pageSize), cancellationToken));
 
     [Authorize(Policy = AuthPolicies.CatalogManage)]
+    [HttpPost("reindex")]
+    [ProducesResponseType<Application.Catalog.Abstractions.ProductReindexResult>(200)]
+    public async Task<IActionResult> Reindex(CancellationToken cancellationToken)
+    {
+        var result = await sender.Send(new ReindexProductSearch(), cancellationToken);
+        if (result.IsSuccess)
+        {
+            await auditWriter.WriteAsync(new AuditEntry(
+                Action: "catalog.search_reindexed",
+                EntityType: "SearchIndex",
+                EntityId: result.Value.IndexName,
+                Result: "Succeeded",
+                ActorId: CurrentActorId,
+                ActorDisplayName: CurrentDisplayName,
+                StaffSessionId: CurrentSessionId,
+                AfterValues: new Dictionary<string, object?>
+                {
+                    ["aliasName"] = result.Value.AliasName,
+                    ["indexedCount"] = result.Value.IndexedCount,
+                    ["failedCount"] = result.Value.FailedCount
+                }), cancellationToken);
+        }
+        return Respond(result);
+    }
+
+    [Authorize(Policy = AuthPolicies.CatalogManage)]
     [HttpPost]
     [ProductEtag]
     [ProducesResponseType<ProductMutationResult>(201)]

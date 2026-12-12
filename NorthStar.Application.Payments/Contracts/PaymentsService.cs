@@ -16,6 +16,22 @@ internal sealed class PaymentsService(
         CancellationToken cancellationToken) =>
         sender.Send(new InitiateCheckoutPaymentFromSnapshotCommand(orderSnapshot, idempotencyKey), cancellationToken);
 
+    public Task<Result<CashOnDeliveryPaymentDto>> CreateCashOnDeliveryPaymentAsync(
+        OrderPaymentSnapshot orderSnapshot,
+        string idempotencyKey,
+        CancellationToken cancellationToken) =>
+        sender.Send(new CreateCashOnDeliveryPaymentCommand(orderSnapshot, idempotencyKey), cancellationToken);
+
+    public Task<Result<ConfirmedCashOnDeliveryPaymentDto>> ConfirmCashOnDeliveryPaymentAsync(
+        ConfirmCashOnDeliveryPaymentRequest request,
+        CancellationToken cancellationToken) =>
+        sender.Send(new ConfirmCashOnDeliveryPaymentCommand(
+            request.OrderId,
+            request.Amount,
+            request.Currency,
+            request.ActorId,
+            request.Notes), cancellationToken);
+
     public Task<Result<bool>> CancelOrderPaymentAsync(
         Guid orderId,
         string? paymentReference,

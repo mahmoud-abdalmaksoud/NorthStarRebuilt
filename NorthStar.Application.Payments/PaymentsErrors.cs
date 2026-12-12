@@ -77,4 +77,19 @@ public static class PaymentsErrors
         "Unable to process the refund with the payment provider.",
         ErrorKind.Unavailable,
         "refund");
+
+    public static readonly Error CodStripeNotAllowed = Error.Conflict(
+        "payments.cod_stripe_not_allowed",
+        "Cash on Delivery orders cannot enter online Stripe payment processing.",
+        "paymentMethod");
+
+    public static readonly Error CodPaymentRequired = Error.Conflict(
+        "payments.cod_payment_required",
+        "Cash collection confirmation is only supported for Cash on Delivery payments.",
+        "paymentMethod");
+
+    public static readonly Error PaymentAlreadyConfirmed = Error.Conflict(
+        "payments.already_confirmed",
+        "Payment has already been confirmed for this order.",
+        "status");
 }

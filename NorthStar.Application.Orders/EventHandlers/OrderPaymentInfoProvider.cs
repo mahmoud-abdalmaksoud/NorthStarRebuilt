@@ -2,6 +2,7 @@ using NorthStar.Application.Orders.Abstractions;
 using NorthStar.Application.Orders.Queries;
 using NorthStar.Application.Payments.Abstractions;
 using NorthStar.Domain.Orders.Enums;
+using PaymentsMethod = NorthStar.Domain.Payments.Enums.PaymentMethod;
 
 namespace NorthStar.Application.Orders.EventHandlers;
 
@@ -25,7 +26,7 @@ internal sealed class OrderPaymentInfoProvider(IOrderReadRepository orderReadRep
             order.Id,
             order.OrderNumber,
             order.CustomerId,
-            IsPayable: order.Status == OrderStatus.PendingPayment,
+            IsPayable: order.Status == OrderStatus.PendingPayment && order.PaymentMethod == PaymentMethod.Stripe,
             order.Subtotal,
             order.DiscountAmount,
             order.ShippingCost,
@@ -39,7 +40,10 @@ internal sealed class OrderPaymentInfoProvider(IOrderReadRepository orderReadRep
                 item.ProductName,
                 BuildDescription(item),
                 item.UnitPrice,
-                item.Quantity)).ToArray());
+                item.Quantity)).ToArray(),
+            PaymentMethod: order.PaymentMethod == PaymentMethod.CashOnDelivery
+                ? PaymentsMethod.CashOnDelivery
+                : PaymentsMethod.Stripe);
     }
 
     private static string? BuildDescription(OrderItemDto item)

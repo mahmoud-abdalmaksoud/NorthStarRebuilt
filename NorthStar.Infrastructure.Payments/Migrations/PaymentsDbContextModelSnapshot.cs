@@ -105,6 +105,11 @@ namespace NorthStar.Infrastructure.Payments.Migrations
                         .IsUnicode(false)
                         .HasColumnType("varchar(40)");
 
+                    b.Property<int>("PaymentMethod")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(1);
+
                     b.Property<string>("Provider")
                         .IsRequired()
                         .HasMaxLength(64)
@@ -161,6 +166,8 @@ namespace NorthStar.Infrastructure.Payments.Migrations
                             t.HasCheckConstraint("CK_Payments_Id", "[Id] <> '00000000-0000-0000-0000-000000000000'");
 
                             t.HasCheckConstraint("CK_Payments_OrderId", "[OrderId] <> '00000000-0000-0000-0000-000000000000'");
+
+                            t.HasCheckConstraint("CK_Payments_PaymentMethod", "[PaymentMethod] IN (1, 2)");
 
                             t.HasCheckConstraint("CK_Payments_Status", "[Status] IN (1, 2, 3, 4, 5, 6, 7)");
                         });

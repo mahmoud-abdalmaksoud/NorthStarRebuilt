@@ -56,7 +56,7 @@ internal sealed class CancelOrderPaymentCommandHandler(
             if (payment.Status != PaymentStatus.Pending)
                 return Result<bool>.Success(false);
 
-            sessionToExpire = payment.ExternalSessionId;
+            sessionToExpire = payment.PaymentMethod == PaymentMethod.Stripe ? payment.ExternalSessionId : null;
             payment.MarkCancelled(request.Reason, timeProvider.GetUtcNow().UtcDateTime);
             return Result<bool>.Success(true);
         }, cancellationToken);
@@ -132,6 +132,9 @@ internal sealed class RefundOrderPaymentCommandHandler(
             return Result<RefundedOrderPaymentDto>.Success(new RefundedOrderPaymentDto(
                 snapshot.Id.Value, snapshot.Provider, snapshot.ExternalRefundId, "refunded"));
         }
+
+        if (snapshot.PaymentMethod == PaymentMethod.CashOnDelivery)
+            return Result<RefundedOrderPaymentDto>.Failure(PaymentsErrors.RefundNotAllowed);
 
         if (snapshot.Status != PaymentStatus.Succeeded || string.IsNullOrWhiteSpace(snapshot.ExternalPaymentIntentId))
             return Result<RefundedOrderPaymentDto>.Failure(PaymentsErrors.RefundNotAllowed);

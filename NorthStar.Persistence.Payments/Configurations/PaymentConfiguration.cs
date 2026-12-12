@@ -14,6 +14,7 @@ internal sealed class PaymentConfiguration : IEntityTypeConfiguration<Payment>
             table.HasCheckConstraint("CK_Payments_Id", "[Id] <> '00000000-0000-0000-0000-000000000000'");
             table.HasCheckConstraint("CK_Payments_OrderId", "[OrderId] <> '00000000-0000-0000-0000-000000000000'");
             table.HasCheckConstraint("CK_Payments_Status", "[Status] IN (1, 2, 3, 4, 5, 6, 7)");
+            table.HasCheckConstraint("CK_Payments_PaymentMethod", "[PaymentMethod] IN (1, 2)");
             table.HasCheckConstraint("CK_Payments_Amount", "[Amount] > 0");
             table.HasCheckConstraint("CK_Payments_FailureCount", "[FailureCount] >= 0");
         });
@@ -25,6 +26,7 @@ internal sealed class PaymentConfiguration : IEntityTypeConfiguration<Payment>
         builder.Property(p => p.CustomerId).HasMaxLength(Payment.CustomerIdMaxLength)
             .UseCollation("Latin1_General_100_BIN2").IsRequired();
         builder.Property(p => p.Provider).HasMaxLength(Payment.ProviderMaxLength).IsUnicode(false).IsRequired();
+        builder.Property(p => p.PaymentMethod).HasConversion<int>().HasDefaultValue(Domain.Payments.Enums.PaymentMethod.Stripe).IsRequired();
         builder.Property(p => p.Status).HasConversion<int>().IsRequired();
         builder.Property(p => p.Currency).HasConversion(PaymentConverters.Currency)
             .HasMaxLength(Currency.CodeLength).IsFixedLength().IsUnicode(false).IsRequired();

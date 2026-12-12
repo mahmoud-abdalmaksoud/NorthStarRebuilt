@@ -39,7 +39,8 @@ public sealed class CheckoutController(ISender sender) : OrdersControllerBase
                 request.BillingAddress?.ToInput(),
                 request.ShippingMethodCode,
                 request.CouponCode,
-                request.ExpectedTotal),
+                request.ExpectedTotal,
+                request.PaymentMethod),
             cancellationToken));
 
     [HttpPost("place-order")]
@@ -60,7 +61,8 @@ public sealed class CheckoutController(ISender sender) : OrdersControllerBase
                 request.BillingAddress?.ToInput(),
                 request.ShippingMethodCode,
                 request.CouponCode,
-                request.ExpectedTotal),
+                request.ExpectedTotal,
+                request.PaymentMethod),
             cancellationToken);
 
         return RespondCreated(result, OrdersController.DetailRoute, value => new { orderId = value.Order.Id });

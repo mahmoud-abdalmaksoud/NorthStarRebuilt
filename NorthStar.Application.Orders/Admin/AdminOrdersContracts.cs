@@ -20,7 +20,8 @@ public sealed record AdminOrderListFilter(
     bool AttentionOnly = false,
     string? AttentionReason = null,
     string? SortBy = "createdAt",
-    bool SortDesc = true);
+    bool SortDesc = true,
+    PaymentMethod? PaymentMethod = null);
 
 public sealed record AdminOrderListItemDto(
     Guid Id,
@@ -50,7 +51,8 @@ public sealed record AdminOrderListItemDto(
     bool HasPendingFollowUp,
     bool RequiresAttention,
     IReadOnlyList<string> AttentionReasons,
-    string Version);
+    string Version,
+    PaymentMethod PaymentMethod = PaymentMethod.Stripe);
 
 public sealed record ShipmentLineItemDto(
     Guid ProductId,
@@ -196,7 +198,8 @@ public sealed record AdminOrderDetailDto(
     IReadOnlyList<AdminOrderNoteDto> Notes,
     IReadOnlyList<AdminOrderTimelineEventDto> Timeline,
     IReadOnlyList<AdminOrderReturnDto> Returns,
-    IReadOnlyList<AdminOrderFollowUpDto> PendingFollowUps);
+    IReadOnlyList<AdminOrderFollowUpDto> PendingFollowUps,
+    PaymentMethod PaymentMethod = PaymentMethod.Stripe);
 
 public sealed record DispatchShipmentInput(
     string? Carrier,
@@ -291,6 +294,7 @@ public interface IAdminOrdersService
     Task<Result<AdminOrderDetailDto>> ShipOrderLegacyAsync(Guid orderId, string? carrier, string? trackingNumber, OrderStaffActor actor, CancellationToken cancellationToken = default);
     Task<Result<AdminOrderDetailDto>> DeliverOrderLegacyAsync(Guid orderId, OrderStaffActor actor, CancellationToken cancellationToken = default);
     Task<Result<AdminOrderDetailDto>> CancelPendingOrderAsync(Guid orderId, string reason, string? expectedVersion, OrderStaffActor actor, CancellationToken cancellationToken = default);
+    Task<Result<AdminOrderDetailDto>> ConfirmCashOnDeliveryPaymentAsync(Guid orderId, string? notes, string? expectedVersion, OrderStaffActor actor, CancellationToken cancellationToken = default);
     Task<Result<AdminOrderDetailDto>> RetryFollowUpAsync(Guid orderId, Guid followUpId, OrderStaffActor actor, CancellationToken cancellationToken = default);
     Task<Result<AdminOrderNoteDto>> AddNoteAsync(Guid orderId, string body, OrderStaffActor actor, CancellationToken cancellationToken = default);
     Task<Result<AdminOrderReturnDto>> RecordReturnAsync(Guid orderId, RecordOrderReturnInput input, OrderStaffActor actor, CancellationToken cancellationToken = default);

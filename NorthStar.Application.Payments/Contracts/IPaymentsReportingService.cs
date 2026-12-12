@@ -48,7 +48,8 @@ public sealed record OrderPaymentLedgerDto(
     decimal NetConfirmedAmount,
     bool HasExceptions,
     IReadOnlyList<PaymentTransactionDto> Transactions,
-    IReadOnlyList<RefundOperationDto> RefundOperations);
+    IReadOnlyList<RefundOperationDto> RefundOperations,
+    string? PaymentMethod = null);
 
 public sealed record RevenueDailyPointDto(
     string LocalDate,

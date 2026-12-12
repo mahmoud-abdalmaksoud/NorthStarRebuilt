@@ -12,10 +12,12 @@ public sealed class ProductCommandExecutor(
     IProductWriteRepository repository,
     ICatalogUnitOfWork unitOfWork,
     ICatalogCacheInvalidator? cacheInvalidator = null,
-    ILogger<ProductCommandExecutor>? logger = null)
+    ILogger<ProductCommandExecutor>? logger = null,
+    IProductSearchSynchronizer? searchSynchronizer = null)
 {
     private readonly ICatalogCacheInvalidator _cacheInvalidator = cacheInvalidator ?? NullCatalogCacheInvalidator.Instance;
     private readonly ILogger<ProductCommandExecutor> _logger = logger ?? NullLogger<ProductCommandExecutor>.Instance;
+    private readonly IProductSearchSynchronizer _searchSynchronizer = searchSynchronizer ?? NullProductSearchSynchronizer.Instance;
     public Task<Result<ProductMutationResult>> ApplyAsync(Guid productId, string expectedVersion,
         Func<Product, Result<Guid?>> change, CancellationToken cancellationToken, bool includeDeleted = false,
         string invalidationReason = "ProductUpdated") =>
@@ -37,6 +39,7 @@ public sealed class ProductCommandExecutor(
 
             repository.Add(result.Value);
             await unitOfWork.CommitAsync(cancellationToken);
+            await SyncSearchSafelyAsync(result.Value.Id.Value, invalidationReason, cancellationToken);
             await _cacheInvalidator.InvalidateProductAsync(result.Value.Id.Value, invalidationReason, cancellationToken);
             return Success(result.Value, result.Value.Id.Value);
         }
@@ -85,6 +88,7 @@ public sealed class ProductCommandExecutor(
             }
 
             await unitOfWork.CommitAsync(cancellationToken);
+            await SyncSearchSafelyAsync(productId, invalidationReason, cancellationToken);
             await _cacheInvalidator.InvalidateProductAsync(productId, invalidationReason, cancellationToken);
             return Success(product, result.Value);
         }
@@ -99,6 +103,19 @@ public sealed class ProductCommandExecutor(
         {
             await unitOfWork.RollbackAsync(CancellationToken.None);
             throw;
+        }
+    }
+
+    private async Task SyncSearchSafelyAsync(Guid productId, string reason, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _searchSynchronizer.SyncProductAsync(productId, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Elasticsearch synchronization failed after SQL commit. ProductId={ProductId}, Reason={Reason}",
+                productId, reason);
         }
     }
 

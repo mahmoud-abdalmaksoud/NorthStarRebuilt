@@ -1,4 +1,5 @@
 using NorthStar.Application.Payments.Abstractions;
+using NorthStar.Domain.Payments.Enums;
 
 namespace NorthStar.Application.Payments.Contracts;
 
@@ -13,7 +14,36 @@ public sealed record InitiatedCheckoutPaymentDto(
     string Status,
     decimal Amount,
     string Currency,
-    DateTime? ExpiresAtUtc);
+    DateTime? ExpiresAtUtc,
+    PaymentMethod PaymentMethod = PaymentMethod.Stripe);
+
+public sealed record CashOnDeliveryPaymentDto(
+    Guid PaymentId,
+    Guid OrderId,
+    string Provider,
+    PaymentMethod PaymentMethod,
+    string PaymentReference,
+    string Status,
+    decimal Amount,
+    string Currency);
+
+public sealed record ConfirmCashOnDeliveryPaymentRequest(
+    Guid OrderId,
+    decimal Amount,
+    string Currency,
+    string ActorId,
+    string? Notes = null);
+
+public sealed record ConfirmedCashOnDeliveryPaymentDto(
+    Guid PaymentId,
+    Guid OrderId,
+    string Provider,
+    PaymentMethod PaymentMethod,
+    string PaymentReference,
+    string Status,
+    decimal Amount,
+    string Currency,
+    DateTime CompletedAtUtc);
 
 public sealed record RefundOrderPaymentRequest(
     Guid OrderId,
@@ -40,6 +70,15 @@ public interface IPaymentsService
     Task<Result<InitiatedCheckoutPaymentDto>> InitiateCheckoutPaymentAsync(
         OrderPaymentSnapshot orderSnapshot,
         string idempotencyKey,
+        CancellationToken cancellationToken);
+
+    Task<Result<CashOnDeliveryPaymentDto>> CreateCashOnDeliveryPaymentAsync(
+        OrderPaymentSnapshot orderSnapshot,
+        string idempotencyKey,
+        CancellationToken cancellationToken);
+
+    Task<Result<ConfirmedCashOnDeliveryPaymentDto>> ConfirmCashOnDeliveryPaymentAsync(
+        ConfirmCashOnDeliveryPaymentRequest request,
         CancellationToken cancellationToken);
 
     Task<Result<bool>> CancelOrderPaymentAsync(

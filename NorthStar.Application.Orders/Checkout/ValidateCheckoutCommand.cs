@@ -11,7 +11,8 @@ public sealed record ValidateCheckoutCommand(
     CheckoutAddressInput? BillingAddress,
     string ShippingMethodCode,
     string? CouponCode = null,
-    decimal? ExpectedTotal = null) : OrdersRequest<CheckoutValidationResultDto>;
+    decimal? ExpectedTotal = null,
+    string? PaymentMethod = null) : OrdersRequest<CheckoutValidationResultDto>;
 
 public sealed class ValidateCheckoutCommandValidator : AbstractValidator<ValidateCheckoutCommand>
 {
@@ -23,6 +24,7 @@ public sealed class ValidateCheckoutCommandValidator : AbstractValidator<Validat
         RuleFor(c => c.ShippingMethodCode).NotEmpty().MaximumLength(ShippingSelection.MethodCodeMaxLength);
         RuleFor(c => c.CouponCode).MaximumLength(Order.CouponCodeMaxLength);
         RuleFor(c => c.ExpectedTotal).GreaterThanOrEqualTo(0m).When(c => c.ExpectedTotal.HasValue);
+        RuleFor(c => c.PaymentMethod).PaymentMethodRule();
     }
 }
 

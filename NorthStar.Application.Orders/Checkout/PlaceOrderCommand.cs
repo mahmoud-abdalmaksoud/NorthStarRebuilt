@@ -10,8 +10,11 @@ using NorthStar.Application.Orders.Abstractions;
 using NorthStar.Application.Orders.Commands;
 using NorthStar.Application.Orders.Queries;
 using NorthStar.Application.Payments.Abstractions;
+using NorthStar.Application.Payments.Contracts;
 using NorthStar.Domain.Orders;
+using NorthStar.Domain.Orders.Enums;
 using NorthStar.Domain.Orders.ValueObjects;
+using PaymentsMethod = NorthStar.Domain.Payments.Enums.PaymentMethod;
 
 namespace NorthStar.Application.Orders.Checkout;
 
@@ -22,7 +25,8 @@ public sealed record PlaceOrderCommand(
     CheckoutAddressInput? BillingAddress,
     string ShippingMethodCode,
     string? CouponCode = null,
-    decimal? ExpectedTotal = null) : OrdersRequest<PlaceOrderResultDto>;
+    decimal? ExpectedTotal = null,
+    string? PaymentMethod = null) : OrdersRequest<PlaceOrderResultDto>;
 
 public sealed class PlaceOrderCommandValidator : AbstractValidator<PlaceOrderCommand>
 {
@@ -35,6 +39,7 @@ public sealed class PlaceOrderCommandValidator : AbstractValidator<PlaceOrderCom
         RuleFor(c => c.ShippingMethodCode).NotEmpty().MaximumLength(ShippingSelection.MethodCodeMaxLength);
         RuleFor(c => c.CouponCode).MaximumLength(Order.CouponCodeMaxLength);
         RuleFor(c => c.ExpectedTotal).GreaterThanOrEqualTo(0m).When(c => c.ExpectedTotal.HasValue);
+        RuleFor(c => c.PaymentMethod).PaymentMethodRule();
     }
 }
 
@@ -48,13 +53,19 @@ internal sealed class PlaceOrderCommandHandler(
     ICartCheckoutService cartService,
     OrdersOptions options,
     TimeProvider timeProvider,
-    ILogger<PlaceOrderCommandHandler> logger)
+    ILogger<PlaceOrderCommandHandler> logger,
+    IPaymentsService? paymentsService = null,
+    IInventoryReturnService? inventoryReturns = null)
     : IRequestHandler<PlaceOrderCommand, Result<PlaceOrderResultDto>>
 {
     private const string SystemActor = "system:orders";
+    private const string CashOnDeliveryProvider = "cash_on_delivery";
 
     public async Task<Result<PlaceOrderResultDto>> Handle(PlaceOrderCommand request, CancellationToken cancellationToken)
     {
+        if (!CheckoutValidation.TryParsePaymentMethod(request.PaymentMethod, out var paymentMethod))
+            return Result<PlaceOrderResultDto>.Failure(OrdersErrors.InvalidPaymentMethod);
+
         var now = timeProvider.GetUtcNow().UtcDateTime;
         var requestHash = ComputeRequestHash(request);
         var staleInProgressBeforeUtc = now.AddMinutes(-options.IdempotencyLeaseTimeoutMinutes);
@@ -89,8 +100,10 @@ internal sealed class PlaceOrderCommandHandler(
         }
 
         Guid? reservedId = null;
+        var codReservationFulfilled = false;
         OrderId? persistedOrderId = null;
         string? createdPaymentIntentId = null;
+        var createdCodPayment = false;
         var orderFinalized = false;
 
         try
@@ -160,7 +173,8 @@ internal sealed class PlaceOrderCommandHandler(
                     checkout.DiscountAmount,
                     checkout.TaxAmount,
                     checkout.NormalizedCouponCode,
-                    createdAt);
+                    createdAt,
+                    paymentMethod);
 
                 order.AttachReservation(reservation.Id, reservation.ExpiresAt, createdAt);
                 orderRepository.Add(order);
@@ -178,7 +192,8 @@ internal sealed class PlaceOrderCommandHandler(
 
             persistedOrderId = orderId;
 
-            // Step 4: Initiate payment OUTSIDE any database transaction using a deterministic provider idempotency key.
+            // Step 4: Initiate payment OUTSIDE any database transaction.
+            // Stripe flows call the online payment gateway; COD creates a local pending payment record without calling Stripe.
             var paymentOrderSnapshot = new OrderPaymentSnapshot(
                 orderId.Value,
                 orderNumber.Value,
@@ -197,25 +212,64 @@ internal sealed class PlaceOrderCommandHandler(
                     d.Product.ProductName,
                     BuildItemDescription(d.Product),
                     d.UnitPrice.Amount,
-                    d.Quantity)).ToArray());
+                    d.Quantity)).ToArray(),
+                PaymentMethod: paymentMethod == Domain.Orders.Enums.PaymentMethod.CashOnDelivery
+                    ? PaymentsMethod.CashOnDelivery
+                    : PaymentsMethod.Stripe);
 
             Result<PaymentIntentResult> paymentResult;
-            try
+            if (paymentMethod == Domain.Orders.Enums.PaymentMethod.CashOnDelivery)
             {
-                paymentResult = await paymentGateway.CreatePaymentIntentAsync(
-                    new CreatePaymentIntentRequest(
-                        orderId.Value,
-                        orderNumber.Value,
-                        request.CustomerId,
-                        checkout.TotalAmount,
-                        $"order-{orderId.Value:N}",
-                        paymentOrderSnapshot),
+                paymentResult = await InitiateCashOnDeliveryPaymentAsync(
+                    orderId.Value,
+                    paymentOrderSnapshot,
                     cancellationToken);
+
+                if (paymentResult.IsSuccess)
+                {
+                    createdCodPayment = true;
+                    createdPaymentIntentId = paymentResult.Value.PaymentIntentId;
+
+                    // Commit stock allocation immediately for COD so the 15-minute online-payment hold timeout does not auto-cancel the order.
+                    var fulfillResult = await inventoryReservations.FulfillReservationAsync(
+                        reservation.Id,
+                        SystemActor,
+                        cancellationToken);
+
+                    if (!fulfillResult.IsSuccess &&
+                        !fulfillResult.Errors.Any(e => e.Code == "inventory.reservation_already_fulfilled"))
+                    {
+                        var reason = string.Join("; ", fulfillResult.Errors.Select(e => e.Message));
+                        logger.LogWarning("COD inventory reservation fulfillment failed for order {OrderId}: {Reason}", orderId.Value, reason);
+                        await CancelCodPaymentBestEffortAsync(orderId.Value, createdPaymentIntentId, $"Inventory fulfillment failed: {reason}");
+                        await MarkOrderPaymentFailedBestEffortAsync(orderId, $"Inventory fulfillment failed: {reason}");
+                        await ReleaseReservationBestEffortAsync(reservation.Id, $"Inventory fulfillment failed: {reason}");
+                        await MarkIdempotencyFailedSafeAsync(request.CustomerId, request.IdempotencyKey);
+                        return Result<PlaceOrderResultDto>.Failure(MapInventoryReservationErrors(fulfillResult.Errors));
+                    }
+
+                    codReservationFulfilled = true;
+                }
             }
-            catch (Exception exception) when (exception is not OperationCanceledException)
+            else
             {
-                logger.LogError(exception, "Payment provider threw an exception while initiating payment for order {OrderId}.", orderId.Value);
-                paymentResult = Result<PaymentIntentResult>.Failure(OrdersErrors.PaymentInitiationFailed);
+                try
+                {
+                    paymentResult = await paymentGateway.CreatePaymentIntentAsync(
+                        new CreatePaymentIntentRequest(
+                            orderId.Value,
+                            orderNumber.Value,
+                            request.CustomerId,
+                            checkout.TotalAmount,
+                            $"order-{orderId.Value:N}",
+                            paymentOrderSnapshot),
+                        cancellationToken);
+                }
+                catch (Exception exception) when (exception is not OperationCanceledException)
+                {
+                    logger.LogError(exception, "Payment provider threw an exception while initiating payment for order {OrderId}.", orderId.Value);
+                    paymentResult = Result<PaymentIntentResult>.Failure(OrdersErrors.PaymentInitiationFailed);
+                }
             }
 
             if (!paymentResult.IsSuccess)
@@ -233,7 +287,7 @@ internal sealed class PlaceOrderCommandHandler(
             var paymentIntent = paymentResult.Value;
             createdPaymentIntentId = paymentIntent.PaymentIntentId;
 
-            // Step 5: Atomically attach payment intent to Order AND complete the checkout idempotency record
+            // Step 5: Atomically attach payment reference to Order AND complete the checkout idempotency record
             // in a single OrdersDbContext transaction so both succeed or fail together.
             var paymentInitiationDto = new PaymentInitiationDto(
                 paymentIntent.Provider,
@@ -242,7 +296,8 @@ internal sealed class PlaceOrderCommandHandler(
                 paymentIntent.Status,
                 paymentIntent.CheckoutUrl,
                 paymentIntent.SessionId,
-                paymentIntent.ExpiresAtUtc);
+                paymentIntent.ExpiresAtUtc,
+                paymentMethod);
 
             var finalizeResult = await executor.ExecuteAsync(async ct =>
             {
@@ -271,11 +326,17 @@ internal sealed class PlaceOrderCommandHandler(
             {
                 logger.LogWarning("Order finalization failed after payment intent creation; executing full compensation. CustomerId={CustomerId}, OrderId={OrderId}, PaymentIntentId={PaymentIntentId}, ErrorCodes={ErrorCodes}",
                     request.CustomerId, orderId.Value, paymentIntent.PaymentIntentId, string.Join(",", finalizeResult.Errors.Select(e => e.Code)));
-                // Compensate completely: cancel the live payment intent, mark order PaymentFailed,
-                // release inventory reservation, and release the idempotency lock.
-                await CancelPaymentIntentBestEffortAsync(paymentIntent.PaymentIntentId, orderId.Value);
+                // Compensate completely: cancel the live payment, mark order PaymentFailed,
+                // release or restock inventory, and release the idempotency lock.
+                if (createdCodPayment)
+                    await CancelCodPaymentBestEffortAsync(orderId.Value, paymentIntent.PaymentIntentId, "Failed to finalize Cash on Delivery order.");
+                else
+                    await CancelPaymentIntentBestEffortAsync(paymentIntent.PaymentIntentId, orderId.Value);
                 await MarkOrderPaymentFailedBestEffortAsync(orderId, "Failed to finalize payment intent on order.");
-                await ReleaseReservationBestEffortAsync(reservation.Id, "Failed to finalize payment intent on order.");
+                if (codReservationFulfilled)
+                    await RestockFulfilledReservationBestEffortAsync(orderId.Value, "Failed to finalize Cash on Delivery order.");
+                else
+                    await ReleaseReservationBestEffortAsync(reservation.Id, "Failed to finalize payment intent on order.");
                 await MarkIdempotencyFailedSafeAsync(request.CustomerId, request.IdempotencyKey);
                 return Result<PlaceOrderResultDto>.Failure(finalizeResult.Errors);
             }
@@ -299,19 +360,124 @@ internal sealed class PlaceOrderCommandHandler(
             {
                 if (!string.IsNullOrWhiteSpace(createdPaymentIntentId))
                 {
-                    await CancelPaymentIntentBestEffortAsync(createdPaymentIntentId, persistedOrderId?.Value ?? Guid.Empty);
+                    if (createdCodPayment)
+                        await CancelCodPaymentBestEffortAsync(persistedOrderId?.Value ?? Guid.Empty, createdPaymentIntentId, "Checkout aborted unexpectedly before completion.");
+                    else
+                        await CancelPaymentIntentBestEffortAsync(createdPaymentIntentId, persistedOrderId?.Value ?? Guid.Empty);
                 }
                 if (persistedOrderId.HasValue)
                 {
                     await MarkOrderPaymentFailedBestEffortAsync(persistedOrderId.Value, "Checkout aborted unexpectedly before completion.");
                 }
-                if (reservedId.HasValue)
+                if (codReservationFulfilled && persistedOrderId.HasValue)
+                {
+                    await RestockFulfilledReservationBestEffortAsync(persistedOrderId.Value.Value, "Checkout aborted unexpectedly.");
+                }
+                else if (reservedId.HasValue)
                 {
                     await ReleaseReservationBestEffortAsync(reservedId.Value, "Checkout aborted unexpectedly.");
                 }
                 await MarkIdempotencyFailedSafeAsync(request.CustomerId, request.IdempotencyKey);
             }
             throw;
+        }
+    }
+
+    private async Task<Result<PaymentIntentResult>> InitiateCashOnDeliveryPaymentAsync(
+        Guid orderId,
+        OrderPaymentSnapshot snapshot,
+        CancellationToken cancellationToken)
+    {
+        if (paymentsService is null)
+        {
+            return Result<PaymentIntentResult>.Success(new PaymentIntentResult(
+                CashOnDeliveryProvider,
+                $"cod-{orderId:N}",
+                ClientSecret: null,
+                Status: "pending",
+                CheckoutUrl: null,
+                SessionId: null,
+                ExpiresAtUtc: null));
+        }
+
+        try
+        {
+            var result = await paymentsService.CreateCashOnDeliveryPaymentAsync(
+                snapshot,
+                $"cod-order-{orderId:N}",
+                cancellationToken);
+
+            if (!result.IsSuccess)
+                return Result<PaymentIntentResult>.Failure(result.Errors);
+
+            var cod = result.Value;
+            return Result<PaymentIntentResult>.Success(new PaymentIntentResult(
+                cod.Provider,
+                cod.PaymentReference,
+                ClientSecret: null,
+                cod.Status,
+                CheckoutUrl: null,
+                SessionId: null,
+                ExpiresAtUtc: null));
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            logger.LogError(exception, "Failed to create Cash on Delivery payment record for order {OrderId}.", orderId);
+            return Result<PaymentIntentResult>.Failure(OrdersErrors.PaymentInitiationFailed);
+        }
+    }
+
+    private async Task CancelCodPaymentBestEffortAsync(Guid orderId, string paymentReference, string reason)
+    {
+        if (paymentsService is null)
+            return;
+
+        try
+        {
+            var result = await paymentsService.CancelOrderPaymentAsync(orderId, paymentReference, reason, CancellationToken.None);
+            if (!result.IsSuccess)
+            {
+                logger.LogWarning("Compensation failed to cancel COD payment {PaymentReference} for order {OrderId}: {Errors}",
+                    paymentReference, orderId, string.Join("; ", result.Errors.Select(e => e.Code)));
+            }
+        }
+        catch (Exception exception)
+        {
+            logger.LogError(exception, "Exception while cancelling COD payment {PaymentReference} during compensation for order {OrderId}.",
+                paymentReference, orderId);
+        }
+    }
+
+    private async Task RestockFulfilledReservationBestEffortAsync(Guid orderId, string reason)
+    {
+        if (inventoryReturns is null)
+            return;
+
+        try
+        {
+            var res = await inventoryReservations.GetReservationsByOrderAsync(orderId, CancellationToken.None);
+            if (!res.IsSuccess) return;
+            var fulfilled = res.Value.FirstOrDefault(r => r.FulfilledAt.HasValue) ?? res.Value.FirstOrDefault();
+            if (fulfilled is null) return;
+
+            foreach (var item in fulfilled.Items)
+            {
+                await inventoryReturns.RestockReturnedLineAsync(
+                    new RestockReturnLineRequest(
+                        ReturnOperationId: item.Id,
+                        OrderId: orderId,
+                        ProductId: item.ProductId,
+                        ProductVariantId: item.ProductVariantId,
+                        DestinationWarehouseId: item.WarehouseId,
+                        SellableQuantity: item.Quantity,
+                        Reason: reason.Length > 500 ? reason[..500] : reason,
+                        ActorId: SystemActor),
+                    CancellationToken.None);
+            }
+        }
+        catch (Exception exception)
+        {
+            logger.LogError(exception, "Exception while restocking fulfilled COD reservation for order {OrderId}.", orderId);
         }
     }
 
@@ -430,6 +596,10 @@ internal sealed class PlaceOrderCommandHandler(
 
     internal static string ComputeRequestHash(PlaceOrderCommand request)
     {
+        var normalizedMethod = CheckoutValidation.TryParsePaymentMethod(request.PaymentMethod, out var parsedMethod)
+            ? parsedMethod.ToString()
+            : request.PaymentMethod?.Trim() ?? string.Empty;
+
         var canonical = JsonSerializer.Serialize(new
         {
             request.CustomerId,
@@ -437,7 +607,8 @@ internal sealed class PlaceOrderCommandHandler(
             Billing = request.BillingAddress is null ? null : NormalizeAddress(request.BillingAddress),
             ShippingMethodCode = request.ShippingMethodCode.Trim().ToLowerInvariant(),
             CouponCode = string.IsNullOrWhiteSpace(request.CouponCode) ? null : request.CouponCode.Trim().ToUpperInvariant(),
-            ExpectedTotal = request.ExpectedTotal.HasValue ? decimal.Round(request.ExpectedTotal.Value, 2, MidpointRounding.ToEven) : (decimal?)null
+            ExpectedTotal = request.ExpectedTotal.HasValue ? decimal.Round(request.ExpectedTotal.Value, 2, MidpointRounding.ToEven) : (decimal?)null,
+            PaymentMethod = normalizedMethod
         });
 
         var hashBytes = SHA256.HashData(Encoding.UTF8.GetBytes(canonical));

@@ -21,11 +21,13 @@ public sealed record ValidateCheckoutRequest(
     AddressRequest? BillingAddress,
     string ShippingMethodCode,
     string? CouponCode = null,
-    decimal? ExpectedTotal = null);
+    decimal? ExpectedTotal = null,
+    string? PaymentMethod = null);
 
 public sealed record PlaceOrderRequest(
     AddressRequest ShippingAddress,
     AddressRequest? BillingAddress,
     string ShippingMethodCode,
     string? CouponCode = null,
-    decimal? ExpectedTotal = null);
+    decimal? ExpectedTotal = null,
+    string? PaymentMethod = null);

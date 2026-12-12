@@ -8,6 +8,7 @@ using NorthStar.Application.Orders;
 using NorthStar.Application.Orders.Abstractions;
 using NorthStar.Application.Orders.Admin;
 using NorthStar.Application.Orders.Queries;
+using NorthStar.Application.Payments.Contracts;
 using NorthStar.Domain.Orders;
 using NorthStar.Domain.Orders.Enums;
 using NorthStar.Domain.Orders.ValueObjects;
@@ -23,7 +24,8 @@ internal sealed class AdminOrdersService(
     TimeProvider timeProvider,
     IInventoryReturnService? inventoryReturns = null,
     ICustomerDirectoryService? customerDirectory = null,
-    IAuditWriter? auditWriter = null) : IAdminOrdersService, IOrdersReportingService
+    IAuditWriter? auditWriter = null,
+    IPaymentsService? paymentsService = null) : IAdminOrdersService, IOrdersReportingService
 {
     private readonly IAuditWriter _auditWriter = auditWriter ?? NullAuditWriter.Instance;
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
@@ -67,6 +69,9 @@ internal sealed class AdminOrdersService(
         if (filter.PaymentStatus.HasValue)
             query = query.Where(o => o.PaymentStatus == filter.PaymentStatus.Value);
 
+        if (filter.PaymentMethod.HasValue)
+            query = query.Where(o => o.PaymentMethod == filter.PaymentMethod.Value);
+
         if (filter.FromUtc.HasValue)
             query = query.Where(o => o.CreatedAt >= DateTime.SpecifyKind(filter.FromUtc.Value, DateTimeKind.Utc));
 
@@ -86,6 +91,7 @@ internal sealed class AdminOrdersService(
                 o.OrderNumber,
                 o.CustomerId,
                 o.Status,
+                o.PaymentMethod,
                 o.PaymentStatus,
                 ItemCount = o.Items.Sum(i => i.Quantity),
                 Subtotal = EF.Property<decimal>(o, Order.SubtotalFieldName),
@@ -141,7 +147,7 @@ internal sealed class AdminOrdersService(
             customersById.TryGetValue(cid, out var cust);
             shipmentStats.TryGetValue(id, out var ships);
             var hasFollowUp = pendingFollowUpOrderIds.Contains(id);
-            var reasons = ComputeAttentionReasons(r.Status, r.PaymentStatus, r.CreatedAt, r.PaidAt, r.ProcessingStartedAt, r.ShippedAt, hasFollowUp, nowUtc);
+            var reasons = ComputeAttentionReasons(r.Status, r.PaymentMethod, r.PaymentStatus, r.CreatedAt, r.PaidAt, r.ProcessingStartedAt, r.ShippedAt, hasFollowUp, nowUtc);
             return new AdminOrderListItemDto(
                 id,
                 r.OrderNumber.Value,
@@ -170,7 +176,8 @@ internal sealed class AdminOrdersService(
                 hasFollowUp,
                 reasons.Count > 0,
                 reasons,
-                r.RowVersion is { Length: > 0 } rv ? Convert.ToBase64String(rv) : string.Empty);
+                r.RowVersion is { Length: > 0 } rv ? Convert.ToBase64String(rv) : string.Empty,
+                r.PaymentMethod);
         });
 
         if (!string.IsNullOrWhiteSpace(filter.Search))
@@ -263,7 +270,7 @@ internal sealed class AdminOrdersService(
         var nowUtc = timeProvider.GetUtcNow().UtcDateTime;
         var hasPendingFollowUp = followUps.Any(f => f.Status != "Succeeded");
         var attentionReasons = ComputeAttentionReasons(
-            order.Status, order.PaymentStatus, order.CreatedAt, order.PaidAt, order.ProcessingStartedAt, order.ShippedAt, hasPendingFollowUp, nowUtc);
+            order.Status, order.PaymentMethod, order.PaymentStatus, order.CreatedAt, order.PaidAt, order.ProcessingStartedAt, order.ShippedAt, hasPendingFollowUp, nowUtc);
 
         var synthesizedTimeline = BuildTimelineWithOrderMilestones(order, timeline);
         var permittedActions = ComputePermittedActions(order, shipments, returnedByItemId, followUps);
@@ -338,7 +345,8 @@ internal sealed class AdminOrdersService(
             returns.Select(MapReturn).ToArray(),
             followUps.Select(f => new AdminOrderFollowUpDto(
                 f.Id, f.OrderId, f.Kind, f.Status, f.TargetReference, f.LastError, f.AttemptCount,
-                DateTime.SpecifyKind(f.CreatedAtUtc, DateTimeKind.Utc), ToUtc(f.LastAttemptedAtUtc), ToUtc(f.ResolvedAtUtc))).ToArray());
+                DateTime.SpecifyKind(f.CreatedAtUtc, DateTimeKind.Utc), ToUtc(f.LastAttemptedAtUtc), ToUtc(f.ResolvedAtUtc))).ToArray(),
+            order.PaymentMethod);
     }
 
     public async Task<Result<AdminOrderDetailDto>> ProcessOrderAsync(
@@ -362,9 +370,16 @@ internal sealed class AdminOrdersService(
         if (!MatchesOrderVersion(order, expectedVersion))
             return Result<AdminOrderDetailDto>.Failure(OrdersErrors.ConcurrentModification);
 
-        if (order.Status != OrderStatus.Paid || order.PaymentStatus != PaymentStatus.Captured)
+        var canProcessOrder =
+            (order.Status == OrderStatus.Paid && order.PaymentStatus == PaymentStatus.Captured) ||
+            (order.PaymentMethod == PaymentMethod.CashOnDelivery &&
+             order.Status == OrderStatus.PendingPayment &&
+             order.PaymentStatus == PaymentStatus.Pending);
+
+        if (!canProcessOrder)
             return Result<AdminOrderDetailDto>.Failure(OrdersErrors.InvalidStatusTransition);
 
+        var previousStatus = order.Status;
         order.StartProcessing(utcNow);
 
         var existingShipments = await db.OrderShipments.Where(s => s.OrderId == orderId).ToListAsync(cancellationToken);
@@ -426,9 +441,11 @@ internal sealed class AdminOrdersService(
             Id = Guid.CreateVersion7(),
             OrderId = orderId,
             EventType = "order.processing_started",
-            FromStatus = OrderStatus.Paid.ToString(),
+            FromStatus = previousStatus.ToString(),
             ToStatus = OrderStatus.Processing.ToString(),
-            Summary = "Order entered processing and fulfillment shipments were prepared.",
+            Summary = order.PaymentMethod == PaymentMethod.CashOnDelivery
+                ? "Cash on Delivery order entered processing and fulfillment shipments were prepared (payment due on delivery)."
+                : "Order entered processing and fulfillment shipments were prepared.",
             ActorId = actor.ActorId,
             ActorDisplayName = actor.DisplayName,
             OccurredAtUtc = utcNow
@@ -452,7 +469,7 @@ internal sealed class AdminOrdersService(
             ActorId: actor.ActorId,
             ActorDisplayName: actor.DisplayName,
             StaffSessionId: actor.StaffSessionId,
-            BeforeValues: new Dictionary<string, object?> { ["status"] = "Paid" },
+            BeforeValues: new Dictionary<string, object?> { ["status"] = previousStatus.ToString() },
             AfterValues: new Dictionary<string, object?> { ["status"] = "Processing" }), cancellationToken);
 
         return Result<AdminOrderDetailDto>.Success((await GetDetailAsync(orderId, cancellationToken))!);
@@ -801,6 +818,7 @@ internal sealed class AdminOrdersService(
         var typedId = OrderId.From(orderId);
         Guid? reservationToRelease;
         string? paymentIntentToCancel;
+        var cancelledPaymentMethod = PaymentMethod.Stripe;
 
         await using (var tx = await db.Database.BeginTransactionAsync(cancellationToken))
         {
@@ -811,11 +829,25 @@ internal sealed class AdminOrdersService(
             if (!MatchesOrderVersion(order, expectedVersion))
                 return Result<AdminOrderDetailDto>.Failure(OrdersErrors.ConcurrentModification);
 
-            if (order.Status != OrderStatus.PendingPayment)
+            var canCancelCodProcessing = false;
+            if (order.PaymentMethod == PaymentMethod.CashOnDelivery &&
+                order.Status == OrderStatus.Processing &&
+                order.PaymentStatus == PaymentStatus.Pending)
+            {
+                var shipments = await db.OrderShipments.AsNoTracking()
+                    .Where(s => s.OrderId == orderId)
+                    .Select(s => s.Status)
+                    .ToListAsync(cancellationToken);
+                canCancelCodProcessing = shipments.All(s => s == "Pending");
+            }
+
+            if (order.Status != OrderStatus.PendingPayment && !canCancelCodProcessing)
                 return Result<AdminOrderDetailDto>.Failure(OrdersErrors.InvalidStatusTransition);
 
+            var previousStatus = order.Status;
             reservationToRelease = order.ReservationId;
             paymentIntentToCancel = order.PaymentIntentId;
+            cancelledPaymentMethod = order.PaymentMethod;
 
             order.Cancel(trimmedReason, utcNow);
             db.OrderTimelineEvents.Add(new OrderTimelineEvent
@@ -823,9 +855,9 @@ internal sealed class AdminOrdersService(
                 Id = Guid.CreateVersion7(),
                 OrderId = orderId,
                 EventType = "orders.cancelled",
-                FromStatus = OrderStatus.PendingPayment.ToString(),
+                FromStatus = previousStatus.ToString(),
                 ToStatus = OrderStatus.Cancelled.ToString(),
-                Summary = $"Pending order cancelled by staff: {trimmedReason}",
+                Summary = $"Unpaid order cancelled by staff: {trimmedReason}",
                 ActorId = actor.ActorId,
                 ActorDisplayName = actor.DisplayName,
                 OccurredAtUtc = utcNow
@@ -845,7 +877,7 @@ internal sealed class AdminOrdersService(
         var followUpsCreated = 0;
         if (reservationToRelease.HasValue)
         {
-            var err = await TryReleaseReservationAsync(reservationToRelease.Value, trimmedReason, actor.ActorId, cancellationToken);
+            var err = await TryReleaseOrRestockReservationAsync(orderId, reservationToRelease.Value, trimmedReason, actor.ActorId, cancellationToken);
             if (err is not null)
             {
                 db.OrderPendingFollowUps.Add(new OrderPendingFollowUp
@@ -864,7 +896,30 @@ internal sealed class AdminOrdersService(
             }
         }
 
-        if (!string.IsNullOrWhiteSpace(paymentIntentToCancel))
+        if (cancelledPaymentMethod == PaymentMethod.CashOnDelivery)
+        {
+            if (paymentsService is not null)
+            {
+                var err = await TryCancelCodPaymentAsync(orderId, paymentIntentToCancel, trimmedReason, cancellationToken);
+                if (err is not null)
+                {
+                    db.OrderPendingFollowUps.Add(new OrderPendingFollowUp
+                    {
+                        Id = Guid.CreateVersion7(),
+                        OrderId = orderId,
+                        Kind = "CancelPaymentIntent",
+                        Status = "Pending",
+                        TargetReference = paymentIntentToCancel ?? orderId.ToString("D"),
+                        LastError = err,
+                        AttemptCount = 1,
+                        CreatedAtUtc = utcNow,
+                        LastAttemptedAtUtc = utcNow
+                    });
+                    followUpsCreated++;
+                }
+            }
+        }
+        else if (!string.IsNullOrWhiteSpace(paymentIntentToCancel))
         {
             var err = await TryCancelPaymentAsync(orderId, paymentIntentToCancel, cancellationToken);
             if (err is not null)
@@ -902,6 +957,155 @@ internal sealed class AdminOrdersService(
         return Result<AdminOrderDetailDto>.Success((await GetDetailAsync(orderId, cancellationToken))!);
     }
 
+    public async Task<Result<AdminOrderDetailDto>> ConfirmCashOnDeliveryPaymentAsync(
+        Guid orderId,
+        string? notes,
+        string? expectedVersion,
+        OrderStaffActor actor,
+        CancellationToken cancellationToken = default)
+    {
+        var normalizedNotes = string.IsNullOrWhiteSpace(notes) ? null : notes.Trim();
+        if (normalizedNotes is { Length: > Order.ReasonMaxLength })
+        {
+            return Result<AdminOrderDetailDto>.Failure(new Error(
+                "orders.validation",
+                $"Collection notes cannot exceed {Order.ReasonMaxLength} characters.",
+                ErrorKind.Validation,
+                "Notes"));
+        }
+
+        var typedId = OrderId.From(orderId);
+        var snapshot = await db.Orders.AsNoTracking().SingleOrDefaultAsync(o => o.Id == typedId, cancellationToken);
+        if (snapshot is null)
+            return Result<AdminOrderDetailDto>.Failure(OrdersErrors.OrderNotFound);
+
+        if (!string.IsNullOrWhiteSpace(expectedVersion))
+        {
+            var currentRowVersion = await db.Orders.AsNoTracking()
+                .Where(o => o.Id == typedId)
+                .Select(o => EF.Property<byte[]>(o, "RowVersion"))
+                .SingleAsync(cancellationToken);
+
+            if (currentRowVersion is not { Length: > 0 } ||
+                !string.Equals(Convert.ToBase64String(currentRowVersion), expectedVersion.Trim().Trim('"'), StringComparison.Ordinal))
+            {
+                return Result<AdminOrderDetailDto>.Failure(OrdersErrors.ConcurrentModification);
+            }
+        }
+
+        if (snapshot.PaymentMethod != PaymentMethod.CashOnDelivery)
+            return Result<AdminOrderDetailDto>.Failure(OrdersErrors.CodPaymentRequired);
+
+        if (snapshot.PaymentStatus == PaymentStatus.Captured)
+            return Result<AdminOrderDetailDto>.Failure(OrdersErrors.PaymentAlreadyConfirmed);
+
+        if (snapshot.Status != OrderStatus.Delivered || snapshot.PaymentStatus != PaymentStatus.Pending)
+            return Result<AdminOrderDetailDto>.Failure(OrdersErrors.InvalidStatusTransition);
+
+        // Step 1: Confirm COD payment in Payments module (updates Payment -> Succeeded & records ledger Capture).
+        string confirmedPaymentRef = snapshot.PaymentIntentId ?? $"cod-{orderId:N}";
+        var paymentConfirmedByModule = false;
+        if (paymentsService is not null)
+        {
+            var paymentConfirmResult = await paymentsService.ConfirmCashOnDeliveryPaymentAsync(
+                new ConfirmCashOnDeliveryPaymentRequest(
+                    orderId,
+                    snapshot.TotalAmount.Amount,
+                    snapshot.Currency.Code,
+                    actor.ActorId,
+                    normalizedNotes),
+                cancellationToken);
+
+            if (!paymentConfirmResult.IsSuccess)
+            {
+                if (paymentConfirmResult.Errors.Any(e => e.Code == "payments.already_confirmed"))
+                    return Result<AdminOrderDetailDto>.Failure(OrdersErrors.PaymentAlreadyConfirmed);
+                if (paymentConfirmResult.Errors.Any(e => e.Code == "payments.cod_payment_required"))
+                    return Result<AdminOrderDetailDto>.Failure(OrdersErrors.CodPaymentRequired);
+                if (paymentConfirmResult.Errors.Any(e => e.Code == "payments.invalid_status_transition"))
+                    return Result<AdminOrderDetailDto>.Failure(OrdersErrors.InvalidStatusTransition);
+                if (!paymentConfirmResult.Errors.Any(e => e.Code == "payments.not_found"))
+                    return Result<AdminOrderDetailDto>.Failure(paymentConfirmResult.Errors);
+            }
+            else
+            {
+                confirmedPaymentRef = paymentConfirmResult.Value.PaymentReference;
+                paymentConfirmedByModule = true;
+            }
+        }
+
+        // Step 2: Transition Order payment status -> Captured inside OrdersDbContext transaction
+        // (or reconcile cleanly if the Payments outbox flush in Step 1 already applied PaymentSucceededIntegrationEvent).
+        var utcNow = timeProvider.GetUtcNow().UtcDateTime;
+        await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
+        var order = await db.Orders.SingleOrDefaultAsync(o => o.Id == typedId, cancellationToken);
+        if (order is null)
+            return Result<AdminOrderDetailDto>.Failure(OrdersErrors.OrderNotFound);
+
+        if (order.PaymentMethod != PaymentMethod.CashOnDelivery)
+            return Result<AdminOrderDetailDto>.Failure(OrdersErrors.CodPaymentRequired);
+
+        if (order.PaymentStatus == PaymentStatus.Pending)
+        {
+            if (order.Status != OrderStatus.Delivered)
+                return Result<AdminOrderDetailDto>.Failure(OrdersErrors.InvalidStatusTransition);
+
+            order.ConfirmCashOnDeliveryPayment(confirmedPaymentRef, order.TotalAmount, utcNow);
+        }
+        else if (!(paymentConfirmedByModule && order.PaymentStatus == PaymentStatus.Captured))
+        {
+            return Result<AdminOrderDetailDto>.Failure(
+                order.PaymentStatus == PaymentStatus.Captured
+                    ? OrdersErrors.PaymentAlreadyConfirmed
+                    : OrdersErrors.InvalidStatusTransition);
+        }
+
+        db.OrderTimelineEvents.Add(new OrderTimelineEvent
+        {
+            Id = Guid.CreateVersion7(),
+            OrderId = orderId,
+            EventType = "orders.cod_payment_confirmed",
+            FromStatus = PaymentStatus.Pending.ToString(),
+            ToStatus = PaymentStatus.Captured.ToString(),
+            Summary = normalizedNotes is null
+                ? $"Cash on Delivery payment collected ({order.TotalAmount.Amount:F2} {order.Currency.Code})."
+                : $"Cash on Delivery payment collected ({order.TotalAmount.Amount:F2} {order.Currency.Code}): {normalizedNotes}",
+            ActorId = actor.ActorId,
+            ActorDisplayName = actor.DisplayName,
+            OccurredAtUtc = utcNow
+        });
+
+        try
+        {
+            await db.SaveChangesAsync(cancellationToken);
+            await tx.CommitAsync(cancellationToken);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            return Result<AdminOrderDetailDto>.Failure(OrdersErrors.ConcurrentModification);
+        }
+
+        await _auditWriter.WriteAsync(new AuditEntry(
+            Action: "orders.cod_payment_confirmed",
+            EntityType: "Order",
+            EntityId: orderId.ToString("D"),
+            Result: "Succeeded",
+            ActorId: actor.ActorId,
+            ActorDisplayName: actor.DisplayName,
+            StaffSessionId: actor.StaffSessionId,
+            Reason: normalizedNotes,
+            BeforeValues: new Dictionary<string, object?> { ["paymentStatus"] = "Pending" },
+            AfterValues: new Dictionary<string, object?>
+            {
+                ["paymentStatus"] = "Captured",
+                ["paymentMethod"] = "CashOnDelivery",
+                ["amount"] = order.TotalAmount.Amount,
+                ["currency"] = order.Currency.Code
+            }), cancellationToken);
+
+        return Result<AdminOrderDetailDto>.Success((await GetDetailAsync(orderId, cancellationToken))!);
+    }
+
     public async Task<Result<AdminOrderDetailDto>> RetryFollowUpAsync(
         Guid orderId,
         Guid followUpId,
@@ -921,7 +1125,7 @@ internal sealed class AdminOrdersService(
 
         if (followUp.Kind == "ReleaseReservation" && Guid.TryParse(followUp.TargetReference, out var resId))
         {
-            error = await TryReleaseReservationAsync(resId, "Staff follow-up retry for cancelled order", actor.ActorId, cancellationToken);
+            error = await TryReleaseOrRestockReservationAsync(orderId, resId, "Staff follow-up retry for cancelled order", actor.ActorId, cancellationToken);
         }
         else if (followUp.Kind == "CancelPaymentIntent" && !string.IsNullOrWhiteSpace(followUp.TargetReference))
         {
@@ -1257,14 +1461,17 @@ internal sealed class AdminOrdersService(
             {
                 Id = o.Id,
                 o.Status,
+                o.PaymentMethod,
                 o.PaymentStatus,
                 o.CreatedAt,
                 TotalAmount = EF.Property<decimal>(o, Order.TotalFieldName)
             })
             .ToListAsync(cancellationToken);
 
-        var paidStatuses = new HashSet<OrderStatus> { OrderStatus.Paid, OrderStatus.Processing, OrderStatus.Shipped, OrderStatus.Delivered, OrderStatus.Refunded };
-        var currentPaidIds = currentOrders.Where(o => paidStatuses.Contains(o.Status)).Select(o => o.Id).ToArray();
+        var currentPaidIds = currentOrders
+            .Where(o => o.PaymentStatus is PaymentStatus.Captured or PaymentStatus.Refunded)
+            .Select(o => o.Id)
+            .ToArray();
 
         var currentLines = currentPaidIds.Length == 0
             ? []
@@ -1285,7 +1492,7 @@ internal sealed class AdminOrdersService(
 
         var prevPaidIds = await db.Orders.AsNoTracking()
             .Where(o => o.CreatedAt >= prevFromDt && o.CreatedAt < fromDt &&
-                        (o.Status == OrderStatus.Paid || o.Status == OrderStatus.Processing || o.Status == OrderStatus.Shipped || o.Status == OrderStatus.Delivered || o.Status == OrderStatus.Refunded))
+                        (o.PaymentStatus == PaymentStatus.Captured || o.PaymentStatus == PaymentStatus.Refunded))
             .Select(o => o.Id)
             .ToListAsync(cancellationToken);
 
@@ -1319,7 +1526,7 @@ internal sealed class AdminOrdersService(
         {
             var localDate = DateOnly.FromDateTime(TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(o.CreatedAt, DateTimeKind.Utc), storeTimeZone));
             var cur = dailyMap.GetValueOrDefault(localDate);
-            var isPaid = paidStatuses.Contains(o.Status);
+            var isPaid = o.PaymentStatus is PaymentStatus.Captured or PaymentStatus.Refunded;
             dailyMap[localDate] = (cur.Orders + 1, cur.PaidOrders + (isPaid ? 1 : 0), cur.BookedRev + (isPaid ? o.TotalAmount : 0m));
         }
 
@@ -1383,12 +1590,12 @@ internal sealed class AdminOrdersService(
             fromUtc,
             toUtc,
             currentOrders.Count,
-            currentOrders.Count(o => o.Status is OrderStatus.Paid or OrderStatus.Processing or OrderStatus.Shipped or OrderStatus.Delivered),
+            currentOrders.Count(o => o.PaymentStatus == PaymentStatus.Captured),
             currentOrders.Count(o => o.Status == OrderStatus.PendingPayment),
             currentOrders.Count(o => o.Status == OrderStatus.Cancelled),
             currentOrders.Count(o => o.Status == OrderStatus.Refunded),
             currentOrders.Count(o => o.Status == OrderStatus.PaymentFailed),
-            currentOrders.Where(o => paidStatuses.Contains(o.Status)).Sum(o => o.TotalAmount),
+            currentOrders.Where(o => o.PaymentStatus is PaymentStatus.Captured or PaymentStatus.Refunded).Sum(o => o.TotalAmount),
             statusBreakdown,
             dailySeries,
             topProducts,
@@ -1413,6 +1620,7 @@ internal sealed class AdminOrdersService(
             {
                 o.CustomerId,
                 o.Status,
+                o.PaymentStatus,
                 o.CreatedAt,
                 TotalAmount = EF.Property<decimal>(o, Order.TotalFieldName)
             })
@@ -1424,7 +1632,7 @@ internal sealed class AdminOrdersService(
                 g => g.Key,
                 g =>
                 {
-                    var paid = g.Where(x => x.Status is OrderStatus.Paid or OrderStatus.Processing or OrderStatus.Shipped or OrderStatus.Delivered).ToArray();
+                    var paid = g.Where(x => x.PaymentStatus == PaymentStatus.Captured).ToArray();
                     return new CustomerOrderMetricsDto(
                         g.Key,
                         g.Count(),
@@ -1444,6 +1652,7 @@ internal sealed class AdminOrdersService(
 
     private IReadOnlyList<string> ComputeAttentionReasons(
         OrderStatus status,
+        PaymentMethod paymentMethod,
         PaymentStatus paymentStatus,
         DateTime createdAt,
         DateTime? paidAt,
@@ -1459,6 +1668,10 @@ internal sealed class AdminOrdersService(
             if (paidAt.HasValue && paidAt.Value <= nowUtc.AddHours(-options.PaidOverdueHours))
                 reasons.Add("paid_overdue");
         }
+        if (paymentMethod == PaymentMethod.CashOnDelivery && status == OrderStatus.PendingPayment && paymentStatus == PaymentStatus.Pending)
+            reasons.Add("cod_ready_to_process");
+        if (paymentMethod == PaymentMethod.CashOnDelivery && status == OrderStatus.Delivered && paymentStatus == PaymentStatus.Pending)
+            reasons.Add("cod_awaiting_cash_collection");
         if (status == OrderStatus.Processing && processingStartedAt.HasValue && processingStartedAt.Value <= nowUtc.AddHours(-options.ProcessingOverdueHours))
             reasons.Add("processing_overdue");
         if (status == OrderStatus.Shipped && shippedAt.HasValue && shippedAt.Value <= nowUtc.AddDays(-options.ShippedOverdueDays))
@@ -1477,15 +1690,33 @@ internal sealed class AdminOrdersService(
         IReadOnlyList<OrderPendingFollowUp> followUps)
     {
         var actions = new List<string> { "add_note" };
-        if (order.Status == OrderStatus.PendingPayment)
+        if (order.Status == OrderStatus.PendingPayment ||
+            (order.PaymentMethod == PaymentMethod.CashOnDelivery &&
+             order.Status == OrderStatus.Processing &&
+             order.PaymentStatus == PaymentStatus.Pending &&
+             shipments.All(s => s.Status == "Pending")))
+        {
             actions.Add("cancel");
-        if (order.Status == OrderStatus.Paid && order.PaymentStatus == PaymentStatus.Captured)
+        }
+        if ((order.Status == OrderStatus.Paid && order.PaymentStatus == PaymentStatus.Captured) ||
+            (order.PaymentMethod == PaymentMethod.CashOnDelivery &&
+             order.Status == OrderStatus.PendingPayment &&
+             order.PaymentStatus == PaymentStatus.Pending))
+        {
             actions.Add("process");
+        }
         if (order.Status == OrderStatus.Processing && shipments.Any(s => s.Status == "Pending"))
             actions.Add("dispatch_shipment");
         if (order.Status is OrderStatus.Processing or OrderStatus.Shipped && shipments.Any(s => s.Status == "Dispatched"))
             actions.Add("deliver_shipment");
-        if (order.Status is OrderStatus.Paid or OrderStatus.Processing or OrderStatus.Shipped or OrderStatus.Delivered &&
+        if (order.PaymentMethod == PaymentMethod.CashOnDelivery &&
+            order.Status == OrderStatus.Delivered &&
+            order.PaymentStatus == PaymentStatus.Pending)
+        {
+            actions.Add("confirm_cod_payment");
+        }
+        if (order.PaymentMethod == PaymentMethod.Stripe &&
+            order.Status is OrderStatus.Paid or OrderStatus.Processing or OrderStatus.Shipped or OrderStatus.Delivered &&
             order.PaymentStatus == PaymentStatus.Captured &&
             !string.IsNullOrWhiteSpace(order.PaymentIntentId))
         {
@@ -1513,7 +1744,8 @@ internal sealed class AdminOrdersService(
                 $"Order {order.OrderNumber.Value} placed.", order.CustomerId.Value, "Customer",
                 DateTime.SpecifyKind(order.CreatedAt, DateTimeKind.Utc)));
         }
-        if (order.PaidAt.HasValue && !persisted.Any(e => e.EventType == "orders.paid"))
+        if (order.PaidAt.HasValue &&
+            !persisted.Any(e => e.EventType is "orders.paid" or "orders.cod_payment_confirmed"))
         {
             list.Add(new AdminOrderTimelineEventDto(
                 Guid.Empty, order.Id.Value, "orders.paid", OrderStatus.PendingPayment.ToString(), OrderStatus.Paid.ToString(),
@@ -1538,6 +1770,75 @@ internal sealed class AdminOrdersService(
         if (string.IsNullOrWhiteSpace(expectedVersion)) return true;
         return shipment.RowVersion is { Length: > 0 } &&
                string.Equals(Convert.ToBase64String(shipment.RowVersion), expectedVersion.Trim().Trim('"'), StringComparison.Ordinal);
+    }
+
+    private async Task<string?> TryReleaseOrRestockReservationAsync(
+        Guid orderId,
+        Guid reservationId,
+        string reason,
+        string actorId,
+        CancellationToken ct)
+    {
+        try
+        {
+            var res = await inventoryReservations.ReleaseReservationAsync(reservationId, reason, actorId, ct);
+            if (res.IsSuccess || res.Errors.Any(e => e.Code is "inventory.reservation_already_released" or "inventory.reservation_expired"))
+                return null;
+
+            if (res.Errors.Any(e => e.Code == "inventory.reservation_already_fulfilled") && inventoryReturns is not null)
+            {
+                var reservations = await inventoryReservations.GetReservationsByOrderAsync(orderId, ct);
+                if (!reservations.IsSuccess)
+                    return string.Join("; ", reservations.Errors.Select(e => $"{e.Code}: {e.Message}"));
+
+                var fulfilled = reservations.Value.FirstOrDefault(r => r.Id == reservationId) ??
+                                reservations.Value.FirstOrDefault(r => r.FulfilledAt.HasValue);
+                if (fulfilled is null)
+                    return null;
+
+                var restockErrors = new List<string>();
+                foreach (var item in fulfilled.Items)
+                {
+                    var restock = await inventoryReturns.RestockReturnedLineAsync(
+                        new RestockReturnLineRequest(
+                            ReturnOperationId: item.Id,
+                            OrderId: orderId,
+                            ProductId: item.ProductId,
+                            ProductVariantId: item.ProductVariantId,
+                            DestinationWarehouseId: item.WarehouseId,
+                            SellableQuantity: item.Quantity,
+                            Reason: $"Order cancelled: {reason}",
+                            ActorId: actorId),
+                        ct);
+                    if (!restock.IsSuccess)
+                        restockErrors.Add(string.Join("; ", restock.Errors.Select(e => $"{e.Code}: {e.Message}")));
+                }
+
+                return restockErrors.Count == 0 ? null : string.Join("; ", restockErrors);
+            }
+
+            return string.Join("; ", res.Errors.Select(e => $"{e.Code}: {e.Message}"));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return ex.Message;
+        }
+    }
+
+    private async Task<string?> TryCancelCodPaymentAsync(Guid orderId, string? paymentReference, string reason, CancellationToken ct)
+    {
+        if (paymentsService is null)
+            return null;
+
+        try
+        {
+            var res = await paymentsService.CancelOrderPaymentAsync(orderId, paymentReference, $"Order cancelled: {reason}", ct);
+            return res.IsSuccess ? null : string.Join("; ", res.Errors.Select(e => $"{e.Code}: {e.Message}"));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return ex.Message;
+        }
     }
 
     private async Task<string?> TryReleaseReservationAsync(Guid reservationId, string reason, string actorId, CancellationToken ct)

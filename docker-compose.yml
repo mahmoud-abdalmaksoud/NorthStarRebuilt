@@ -3,7 +3,10 @@
 # Quick start (Redis only for local API runs on localhost:6379):
 #   docker compose up -d redis
 #
-# Full containerized stack (API connects to Redis over internal Docker network at redis:6379):
+# Quick start (Elasticsearch + Kibana for local search development):
+#   docker compose up -d elasticsearch kibana
+#
+# Full containerized stack (API connects over internal Docker network):
 #   docker compose --profile full up --build
 
 services:
@@ -35,7 +38,107 @@ services:
     networks:
       - northstar-net
 
-  # Optional containerized API profile demonstrating container-to-container Redis DNS (redis:6379).
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:${ELASTIC_VERSION:-8.17.4}
+    container_name: northstar-elasticsearch
+    restart: unless-stopped
+    environment:
+      node.name: northstar-es-01
+      cluster.name: northstar-local-cluster
+      discovery.type: single-node
+      xpack.security.enabled: "true"
+      xpack.security.http.ssl.enabled: "false"
+      xpack.security.transport.ssl.enabled: "false"
+      xpack.ml.enabled: "false"
+      xpack.monitoring.collection.enabled: "false"
+      ELASTIC_PASSWORD: ${ELASTIC_PASSWORD:?ELASTIC_PASSWORD must be set in .env}
+      ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+    # Bind strictly to loopback so Elasticsearch is never exposed on public interfaces.
+    ports:
+      - "127.0.0.1:9200:9200"
+    volumes:
+      - northstar-es-data:/usr/share/elasticsearch/data
+    mem_limit: 1200m
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "curl -sf -u \"elastic:$$ELASTIC_PASSWORD\" 'http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=5s' | grep -qE '\"status\":\"(green|yellow)\"'"
+        ]
+      interval: 10s
+      timeout: 10s
+      retries: 24
+      start_period: 30s
+    networks:
+      - northstar-net
+
+  elasticsearch-init:
+    image: docker.elastic.co/elasticsearch/elasticsearch:${ELASTIC_VERSION:-8.17.4}
+    container_name: northstar-elasticsearch-init
+    restart: "no"
+    depends_on:
+      elasticsearch:
+        condition: service_healthy
+    environment:
+      ELASTIC_PASSWORD: ${ELASTIC_PASSWORD:?ELASTIC_PASSWORD must be set in .env}
+      KIBANA_SYSTEM_PASSWORD: ${KIBANA_SYSTEM_PASSWORD:?KIBANA_SYSTEM_PASSWORD must be set in .env}
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        set -euo pipefail
+        echo "Configuring kibana_system password in Elasticsearch..."
+        curl -sf -X POST -u "elastic:$${ELASTIC_PASSWORD}" \
+          -H "Content-Type: application/json" \
+          "http://elasticsearch:9200/_security/user/kibana_system/_password" \
+          -d "{\"password\":\"$${KIBANA_SYSTEM_PASSWORD}\"}"
+        echo ""
+        echo "kibana_system password configured."
+    networks:
+      - northstar-net
+
+  kibana:
+    image: docker.elastic.co/kibana/kibana:${ELASTIC_VERSION:-8.17.4}
+    container_name: northstar-kibana
+    restart: unless-stopped
+    depends_on:
+      elasticsearch-init:
+        condition: service_completed_successfully
+    environment:
+      SERVER_NAME: northstar-kibana
+      SERVER_HOST: "0.0.0.0"
+      ELASTICSEARCH_HOSTS: '["http://elasticsearch:9200"]'
+      ELASTICSEARCH_USERNAME: kibana_system
+      ELASTICSEARCH_PASSWORD: ${KIBANA_SYSTEM_PASSWORD:?KIBANA_SYSTEM_PASSWORD must be set in .env}
+      XPACK_ENCRYPTEDSAVEDOBJECTS_ENCRYPTIONKEY: ${KIBANA_ENCRYPTION_KEY:?KIBANA_ENCRYPTION_KEY must be set in .env}
+      XPACK_REPORTING_ENCRYPTIONKEY: ${KIBANA_REPORTING_KEY:?KIBANA_REPORTING_KEY must be set in .env}
+      XPACK_SECURITY_ENCRYPTIONKEY: ${KIBANA_SECURITY_KEY:?KIBANA_SECURITY_KEY must be set in .env}
+      TELEMETRY_ENABLED: "false"
+      TELEMETRY_OPTIN: "false"
+      NODE_OPTIONS: "--max-old-space-size=512"
+    ports:
+      - "127.0.0.1:5601:5601"
+    volumes:
+      - northstar-kibana-data:/usr/share/kibana/data
+    mem_limit: 900m
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "curl -sf http://localhost:5601/api/status | grep -q '\"level\":\"available\"'"
+        ]
+      interval: 15s
+      timeout: 10s
+      retries: 24
+      start_period: 40s
+    networks:
+      - northstar-net
+
+  # Optional containerized API profile demonstrating container-to-container DNS (redis:6379, elasticsearch:9200).
   # Provide ConnectionStrings__Catalog, Jwt__SecretKey, and any production credentials via environment
   # variables or an untracked .env file; never commit credentials into this file.
   api:
@@ -53,14 +156,22 @@ services:
       Caching__Enabled: "true"
       Caching__Redis__Enabled: "true"
       Caching__Redis__InstanceName: "northstar:"
+      Elasticsearch__Enabled: "true"
+      Elasticsearch__Url: "http://elasticsearch:9200"
+      Elasticsearch__Username: "elastic"
+      Elasticsearch__Password: ${ELASTIC_PASSWORD:-}
     depends_on:
       redis:
+        condition: service_healthy
+      elasticsearch:
         condition: service_healthy
     networks:
       - northstar-net
 
 volumes:
   northstar-redis-data:
+  northstar-es-data:
+  northstar-kibana-data:
 
 networks:
   northstar-net:

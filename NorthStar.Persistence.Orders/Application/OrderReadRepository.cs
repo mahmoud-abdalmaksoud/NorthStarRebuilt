@@ -78,6 +78,7 @@ internal sealed class OrderReadRepository(OrdersDbContext context) : IOrderReadR
                 OrderNumber = o.OrderNumber,
                 CustomerId = o.CustomerId,
                 o.Status,
+                o.PaymentMethod,
                 o.PaymentStatus,
                 ItemCount = o.Items.Sum(i => i.Quantity),
                 Subtotal = EF.Property<decimal>(o, Order.SubtotalFieldName),
@@ -113,7 +114,8 @@ internal sealed class OrderReadRepository(OrdersDbContext context) : IOrderReadR
             r.ShippedAt,
             r.DeliveredAt,
             r.CancelledAt,
-            r.RefundedAt)).ToArray();
+            r.RefundedAt,
+            r.PaymentMethod)).ToArray();
 
         return new OrdersPagedResult<OrderSummaryDto>(items, page, pageSize, totalCount);
     }
@@ -170,7 +172,8 @@ internal sealed class OrderReadRepository(OrdersDbContext context) : IOrderReadR
                 i.Quantity,
                 i.LineTotal.Amount,
                 i.Currency.Code))
-            .ToArray());
+            .ToArray(),
+        order.PaymentMethod);
 
     private static OrderAddressDto MapAddress(Address address) => new(
         address.RecipientName,

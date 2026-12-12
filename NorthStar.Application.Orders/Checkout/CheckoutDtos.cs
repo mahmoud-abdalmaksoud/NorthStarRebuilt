@@ -1,4 +1,5 @@
 using NorthStar.Application.Orders.Queries;
+using NorthStar.Domain.Orders.Enums;
 
 namespace NorthStar.Application.Orders.Checkout;
 
@@ -62,7 +63,8 @@ public sealed record PaymentInitiationDto(
     string Status,
     string? CheckoutUrl = null,
     string? SessionId = null,
-    DateTime? ExpiresAtUtc = null);
+    DateTime? ExpiresAtUtc = null,
+    PaymentMethod PaymentMethod = PaymentMethod.Stripe);
 
 public sealed record PlaceOrderResultDto(
     OrderDetailsDto Order,

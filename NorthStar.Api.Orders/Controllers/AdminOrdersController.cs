@@ -42,7 +42,8 @@ public sealed class AdminOrdersController(
         [FromQuery] bool attentionOnly = false,
         [FromQuery] string? attentionReason = null,
         [FromQuery] string? sortBy = "createdAt",
-        [FromQuery] bool sortDesc = true)
+        [FromQuery] bool sortDesc = true,
+        [FromQuery] PaymentMethod? paymentMethod = null)
     {
         var validationError = ValidateListInput(page, pageSize, orderNumber, fromUtc, toUtc);
         if (validationError is not null)
@@ -62,7 +63,8 @@ public sealed class AdminOrdersController(
             AttentionOnly: attentionOnly,
             AttentionReason: attentionReason,
             SortBy: sortBy,
-            SortDesc: sortDesc), cancellationToken));
+            SortDesc: sortDesc,
+            PaymentMethod: paymentMethod), cancellationToken));
     }
 
     [HttpPost("search")]
@@ -90,7 +92,8 @@ public sealed class AdminOrdersController(
             AttentionOnly: request.AttentionOnly,
             AttentionReason: request.AttentionReason,
             SortBy: request.SortBy,
-            SortDesc: request.SortDesc), cancellationToken));
+            SortDesc: request.SortDesc,
+            PaymentMethod: request.PaymentMethod), cancellationToken));
     }
 
     private IActionResult? ValidateListInput(int page, int pageSize, string? orderNumber, DateTime? fromUtc, DateTime? toUtc)
@@ -205,6 +208,24 @@ public sealed class AdminOrdersController(
         [FromHeader(Name = "If-Match")] string? ifMatch = null,
         CancellationToken cancellationToken = default) =>
         RespondWithEtag(await adminOrders.CancelPendingOrderAsync(orderId, request.Reason, ifMatch, CurrentActor, cancellationToken));
+
+    [Authorize(Policy = AuthPolicies.OrdersManage)]
+    [HttpPost("{orderId:guid}/confirm-cod-payment")]
+    [ProducesResponseType<AdminOrderDetailDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> ConfirmCodPayment(
+        Guid orderId,
+        [FromBody] ConfirmCodPaymentRequest? request = null,
+        [FromHeader(Name = "If-Match")] string? ifMatch = null,
+        CancellationToken cancellationToken = default) =>
+        RespondWithEtag(await adminOrders.ConfirmCashOnDeliveryPaymentAsync(
+            orderId,
+            request?.Notes,
+            ifMatch,
+            CurrentActor,
+            cancellationToken));
 
     [Authorize(Policy = AuthPolicies.OrdersManage)]
     [HttpPost("{orderId:guid}/follow-ups/{followUpId:guid}/retry")]

@@ -81,6 +81,11 @@ namespace NorthStar.Infrastructure.Orders.Migrations
                         .IsUnicode(false)
                         .HasColumnType("varchar(128)");
 
+                    b.Property<int>("PaymentMethod")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("int")
+                        .HasDefaultValue(1);
+
                     b.Property<string>("PaymentProvider")
                         .HasMaxLength(64)
                         .IsUnicode(false)
@@ -191,6 +196,8 @@ namespace NorthStar.Infrastructure.Orders.Migrations
                             t.HasCheckConstraint("CK_Orders_Amounts", "[Subtotal] >= 0 AND [DiscountAmount] >= 0 AND [DiscountAmount] <= [Subtotal] AND [ShippingCost] >= 0 AND [TaxAmount] >= 0 AND [TotalAmount] >= 0");
 
                             t.HasCheckConstraint("CK_Orders_Id", "[Id] <> '00000000-0000-0000-0000-000000000000'");
+
+                            t.HasCheckConstraint("CK_Orders_PaymentMethod", "[PaymentMethod] IN (1, 2)");
 
                             t.HasCheckConstraint("CK_Orders_PaymentStatus", "[PaymentStatus] IN (1, 2, 3, 4, 5, 6)");
 

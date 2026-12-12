@@ -9,6 +9,8 @@ public sealed record ShipOrderRequest([MaxLength(100)] string? Carrier, [MaxLeng
 
 public sealed record RefundOrderRequest([Required, MaxLength(500)] string Reason);
 
+public sealed record ConfirmCodPaymentRequest([MaxLength(500)] string? Notes = null);
+
 public sealed record AdminOrderSearchRequest(
     int Page = 1,
     int PageSize = 20,
@@ -24,7 +26,8 @@ public sealed record AdminOrderSearchRequest(
     bool AttentionOnly = false,
     string? AttentionReason = null,
     string? SortBy = "createdAt",
-    bool SortDesc = true);
+    bool SortDesc = true,
+    PaymentMethod? PaymentMethod = null);
 
 public sealed record DispatchShipmentRequest(
     [MaxLength(100)] string? Carrier = null,

@@ -107,4 +107,25 @@ public static class OrdersErrors
     public static readonly Error ConcurrentModification = Error.Conflict(
         "orders.concurrent_modification",
         "The order was modified concurrently. Please retry the operation.");
+
+    public static readonly Error InvalidPaymentMethod = new(
+        "orders.invalid_payment_method",
+        "The selected payment method is not supported. Supported methods are 'stripe' and 'cashOnDelivery'.",
+        ErrorKind.Validation,
+        "paymentMethod");
+
+    public static readonly Error CodPaymentRequired = Error.Conflict(
+        "orders.cod_payment_required",
+        "Cash collection confirmation is only permitted for Cash on Delivery orders.",
+        "paymentMethod");
+
+    public static readonly Error PaymentAlreadyConfirmed = Error.Conflict(
+        "orders.payment_already_confirmed",
+        "Payment has already been confirmed for this order.",
+        "paymentStatus");
+
+    public static readonly Error CodRefundNotAllowed = Error.Conflict(
+        "orders.cod_refund_not_allowed",
+        "Online payment gateway refunds are not supported for Cash on Delivery orders.",
+        "paymentMethod");
 }
