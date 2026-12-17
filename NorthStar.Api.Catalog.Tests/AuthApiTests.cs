@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using NorthStar.Application.Auth;
@@ -20,7 +21,61 @@ using Xunit;
 
 namespace NorthStar.Api.Catalog.Tests;
 
-public sealed class AuthApiTests
+public sealed class AuthApiFixture : IAsyncLifetime
+{
+    private SqlServerTestDatabase? _database;
+    private CatalogApiFactory? _sqlFactory;
+
+    internal CatalogApiFactory DefaultFactory { get; } = new(relaxRateLimiting: true);
+    internal CatalogApiFactory DevelopmentFactory { get; } = new(environment: "Development", relaxRateLimiting: true);
+
+    internal SqlServerTestDatabase Database =>
+        _database ?? throw new InvalidOperationException("SQL Server test database is not initialized.");
+
+    internal CatalogApiFactory SqlFactory =>
+        _sqlFactory ?? throw new InvalidOperationException("SQL Server API factory is not initialized.");
+
+    public async Task InitializeAsync()
+    {
+        if (SqlServerTestDatabase.SkipReason is not null)
+            return;
+
+        _database = await SqlServerTestDatabase.CreateAsync(initializeSchema: false);
+        _sqlFactory = new CatalogApiFactory(_database.ConnectionString, relaxRateLimiting: true);
+
+        await using var scope = _sqlFactory.Services.CreateAsyncScope();
+        var services = scope.ServiceProvider;
+        await services.GetRequiredService<CatalogDbContext>().Database.MigrateAsync();
+        await services.GetRequiredService<AuthDbContext>().Database.MigrateAsync();
+        await services.GetRequiredService<AuthProvisioning>().ProvisionRolesAsync(CancellationToken.None);
+    }
+
+    internal async Task ResetSqlAsync(bool provisionAdmin = false, string adminPassword = "")
+    {
+        await Database.ResetDataAsync("auth.AspNetRoles");
+        if (_sqlFactory?.Services.GetService<IMemoryCache>() is MemoryCache memoryCache)
+            memoryCache.Clear();
+
+        if (provisionAdmin)
+        {
+            await using var scope = SqlFactory.Services.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<AuthProvisioning>()
+                .ProvisionAdminAsync("admin@example.test", adminPassword, CancellationToken.None);
+        }
+    }
+
+    public async Task DisposeAsync()
+    {
+        await DefaultFactory.DisposeAsync();
+        await DevelopmentFactory.DisposeAsync();
+        if (_sqlFactory is not null)
+            await _sqlFactory.DisposeAsync();
+        if (_database is not null)
+            await _database.DisposeAsync();
+    }
+}
+
+public sealed class AuthApiTests(AuthApiFixture shared) : IClassFixture<AuthApiFixture>
 {
     private const string Email = "customer@example.test";
     private const string Password = "Api-test-password-123!";
@@ -31,8 +86,7 @@ public sealed class AuthApiTests
     [Fact]
     public async Task Swagger_lists_auth_endpoints_and_marks_protected_routes_with_the_bearer_scheme()
     {
-        await using var factory = new CatalogApiFactory(environment: "Development");
-        using var client = factory.CreateClient();
+        using var client = shared.DevelopmentFactory.CreateClient();
         using var swagger = await client.GetAsync("/swagger/index.html");
         Assert.Equal(HttpStatusCode.OK, swagger.StatusCode);
         var document = await client.GetFromJsonAsync<JsonElement>("/openapi/v1.json");
@@ -104,8 +158,7 @@ public sealed class AuthApiTests
     [InlineData("{\"email\":\"not-an-address\",\"password\":\"strong-test-password-123!\"}", "auth.validation")]
     public async Task Invalid_registration_requests_are_rejected_before_account_creation(string body, string errorCode)
     {
-        await using var factory = new CatalogApiFactory();
-        using var client = factory.CreateClient();
+        using var client = shared.DefaultFactory.CreateClient();
         using var content = new StringContent(body, Encoding.UTF8, "application/json");
         using var response = await client.PostAsync("/api/auth/register", content);
 
@@ -115,10 +168,9 @@ public sealed class AuthApiTests
     [SqlServerFact]
     public async Task Registration_session_ownership_and_admin_role_management_work_over_http()
     {
-        await using var fixture = await SqlServerTestDatabase.CreateAsync(initializeSchema: false);
-        await using var factory = new CatalogApiFactory(fixture.ConnectionString);
+        await shared.ResetSqlAsync(provisionAdmin: true, adminPassword: Password);
+        var factory = shared.SqlFactory;
         using var visitor = factory.CreateClient();
-        await InitializeAsync(factory.Services, provisionAdmin: true);
 
         using var registration = await visitor.PostAsJsonAsync("/api/auth/register",
             new { email = Email, password = Password, role = AuthRoles.Admin });
@@ -188,10 +240,9 @@ public sealed class AuthApiTests
     [SqlServerFact]
     public async Task Refresh_replay_revokes_only_its_family_and_logout_uses_the_authenticated_subject()
     {
-        await using var fixture = await SqlServerTestDatabase.CreateAsync(initializeSchema: false);
-        await using var factory = new CatalogApiFactory(fixture.ConnectionString);
+        await shared.ResetSqlAsync();
+        var factory = shared.SqlFactory;
         using var visitor = factory.CreateClient();
-        await InitializeAsync(factory.Services);
         var owner = await RegisterAsync(visitor, Email);
         const string OtherEmail = "another-customer@example.test";
         await RegisterAsync(visitor, OtherEmail);
@@ -220,16 +271,14 @@ public sealed class AuthApiTests
     [SqlServerFact]
     public async Task Password_reset_acknowledgement_is_uniform_and_codes_are_bound_to_one_account_and_one_use()
     {
-        await using var fixture = await SqlServerTestDatabase.CreateAsync(initializeSchema: false);
+        await shared.ResetSqlAsync();
         var emailSender = new RecordingResetEmailSender();
-        await using var root = new CatalogApiFactory(fixture.ConnectionString);
-        await using var factory = root.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+        await using var factory = shared.SqlFactory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
         {
             services.AddSingleton<IPasswordResetEmailSender>(emailSender);
             services.AddDataProtection().UseEphemeralDataProtectionProvider();
         }));
         using var client = factory.CreateClient();
-        await InitializeAsync(factory.Services);
         await RegisterAsync(client, Email);
         const string OtherEmail = "another-customer@example.test";
         await RegisterAsync(client, OtherEmail);
@@ -266,7 +315,7 @@ public sealed class AuthApiTests
     [Fact]
     public async Task Google_login_rejects_untrusted_requests_and_invalid_profiles_before_accessing_the_database()
     {
-        await using var root = new CatalogApiFactory();
+        var root = shared.DefaultFactory;
         using var disabledClient = root.CreateClient();
         using var disabled = await GoogleLoginAsync(disabledClient, "any-code");
         await AssertErrorAsync(disabled, 503, "auth.oauth_unavailable");
@@ -289,8 +338,7 @@ public sealed class AuthApiTests
     [Fact]
     public async Task Google_login_allows_browser_preflight_from_the_configured_origin()
     {
-        await using var root = new CatalogApiFactory();
-        await using var factory = WithGoogle(root, new Dictionary<string, GoogleProfile>());
+        await using var factory = WithGoogle(shared.DefaultFactory, new Dictionary<string, GoogleProfile>());
         using var client = factory.CreateClient();
 
         using var preflight = new HttpRequestMessage(HttpMethod.Options, GoogleLogin);
@@ -307,9 +355,8 @@ public sealed class AuthApiTests
     public async Task Google_registers_once_by_subject_and_returns_a_customer_session_without_linking_by_email()
     {
         const string PasswordAccountEmail = "password-customer@example.test";
-        await using var fixture = await SqlServerTestDatabase.CreateAsync(initializeSchema: false);
-        await using var root = new CatalogApiFactory(fixture.ConnectionString);
-        await using var factory = WithGoogle(root, new Dictionary<string, GoogleProfile>
+        await shared.ResetSqlAsync();
+        await using var factory = WithGoogle(shared.SqlFactory, new Dictionary<string, GoogleProfile>
         {
             ["first-code"] = new("Google-Subject", Email),
             ["concurrent-code"] = new("Google-Subject", Email),
@@ -318,7 +365,6 @@ public sealed class AuthApiTests
             ["password-email"] = new("another-google-subject", PasswordAccountEmail)
         });
         using var client = factory.CreateClient();
-        await InitializeAsync(factory.Services);
         await RegisterAsync(client, PasswordAccountEmail);
 
         var firstSignIns = await Task.WhenAll(SignInWithGoogleAsync("first-code"), SignInWithGoogleAsync("concurrent-code"));

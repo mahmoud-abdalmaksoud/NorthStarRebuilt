@@ -3,7 +3,8 @@ using NorthStar.Application.Auth;
 
 namespace NorthStar.Security.Tests;
 
-public sealed class AuthorizationAndCorsSecurityTests
+[Collection(DefaultSecurityApiCollection.Name)]
+public sealed class AuthorizationAndCorsSecurityTests(DefaultSecurityApiFixture shared)
 {
     [Theory]
     [InlineData("GET", "/api/auth/me")]
@@ -17,7 +18,7 @@ public sealed class AuthorizationAndCorsSecurityTests
     [InlineData("GET", "/api/catalog/admin/products")]
     public async Task Anonymous_caller_cannot_access_protected_endpoints(string method, string path)
     {
-        await using var factory = new SecurityTestApiFactory();
+        var factory = shared.Factory;
         using var client = factory.CreateClient();
         using var request = new HttpRequestMessage(new HttpMethod(method), path);
 
@@ -33,7 +34,7 @@ public sealed class AuthorizationAndCorsSecurityTests
     [InlineData("GET", "/api/catalog/admin/products/deleted")]
     public async Task Customer_role_cannot_execute_admin_operations(string method, string path)
     {
-        await using var factory = new SecurityTestApiFactory();
+        var factory = shared.Factory;
         using var customer = factory.CreateAuthenticatedClient("customer-1", AuthRoles.Customer);
         using var request = new HttpRequestMessage(new HttpMethod(method), path);
 
@@ -44,7 +45,7 @@ public sealed class AuthorizationAndCorsSecurityTests
     [Fact]
     public async Task Unmatched_routes_return_404_even_with_fallback_authorization_policy()
     {
-        await using var factory = new SecurityTestApiFactory();
+        var factory = shared.Factory;
         using var client = factory.CreateClient();
 
         using var response = await client.GetAsync("/api/non-existent-security-route");
@@ -54,7 +55,7 @@ public sealed class AuthorizationAndCorsSecurityTests
     [Fact]
     public async Task Cors_allows_configured_spa_origin_and_blocks_untrusted_origins()
     {
-        await using var factory = new SecurityTestApiFactory();
+        var factory = shared.Factory;
         using var client = factory.CreateClient();
 
         using var allowedPreflight = new HttpRequestMessage(HttpMethod.Options, "/api/orders");

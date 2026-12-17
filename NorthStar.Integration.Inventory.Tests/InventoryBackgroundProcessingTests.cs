@@ -14,12 +14,13 @@ using Xunit;
 
 namespace NorthStar.Integration.Inventory.Tests;
 
-public sealed class InventoryBackgroundProcessingTests
+[Collection(InventoryPersistenceCollection.Name)]
+public sealed class InventoryBackgroundProcessingTests(InventoryPersistenceFixture shared)
 {
     [SqlServerFact]
     public async Task Outbox_processor_and_expiration_command_publish_events_idempotently()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync();
+        var (database, _) = await shared.ResetAsync();
         await using (var catalog = database.CreateContext())
         {
             var product = CatalogTestData.CreateProduct("BG-PROD");
@@ -51,8 +52,7 @@ public sealed class InventoryBackgroundProcessingTests
                 ValidateOnBuild = true
             });
 
-            await using (var migrateScope = provider.CreateAsyncScope())
-                await migrateScope.ServiceProvider.GetRequiredService<InventoryDbContext>().Database.MigrateAsync();
+            // Schema is already migrated on the shared fixture database.
 
             Guid warehouseId;
             Guid reservationId;

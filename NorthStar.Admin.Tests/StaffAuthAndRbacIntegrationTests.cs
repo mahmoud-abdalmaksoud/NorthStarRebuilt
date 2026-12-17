@@ -16,7 +16,8 @@ using Xunit;
 
 namespace NorthStar.Admin.Tests;
 
-public sealed class StaffAuthAndRbacIntegrationTests
+[Collection(AdminApiTestCollection.Name)]
+public sealed class StaffAuthAndRbacIntegrationTests(AdminApiTestFactory factory)
 {
     [Fact]
     public void Totp_generates_valid_code_accepts_adjacent_step_and_rejects_invalid_code()
@@ -39,8 +40,7 @@ public sealed class StaffAuthAndRbacIntegrationTests
     [Fact]
     public async Task Staff_enrollment_cookie_refresh_idle_expiry_recovery_code_and_logout_work_end_to_end()
     {
-        await using var factory = new AdminApiTestFactory();
-        await factory.InitializeDatabaseAsync();
+        await factory.ResetStateAsync();
 
         const string email = "founder@northstar.test";
         const string password = "Founder-Password-123!@#";
@@ -138,8 +138,7 @@ public sealed class StaffAuthAndRbacIntegrationTests
     [Fact]
     public async Task Customer_jwt_including_legacy_Admin_role_is_rejected_on_all_admin_endpoints()
     {
-        await using var factory = new AdminApiTestFactory();
-        await factory.InitializeDatabaseAsync();
+        await factory.ResetStateAsync();
 
         var issuer = factory.Services.GetRequiredService<IAccessTokenIssuer>();
         var customerToken = issuer.Issue("cust-1", "cust@northstar.test", [AuthRoles.Customer]).Token;
@@ -171,8 +170,7 @@ public sealed class StaffAuthAndRbacIntegrationTests
     [Fact]
     public async Task Role_matrix_fresh_mfa_step_up_and_last_super_admin_protection_are_enforced()
     {
-        await using var factory = new AdminApiTestFactory();
-        await factory.InitializeDatabaseAsync();
+        await factory.ResetStateAsync();
 
         var (ownerClient, ownerSession, ownerSecret, _) = await factory.CreateAuthenticatedStaffClientAsync(
             "owner@northstar.test", "Owner Admin", StaffRoles.SuperAdmin);
@@ -248,8 +246,7 @@ public sealed class StaffAuthAndRbacIntegrationTests
     [Fact]
     public async Task Customer_suspension_immediately_blocks_existing_customer_jwt_and_reactivation_allows_new_login()
     {
-        await using var factory = new AdminApiTestFactory();
-        await factory.InitializeDatabaseAsync();
+        await factory.ResetStateAsync();
 
         const string email = "shopper@northstar.test";
         const string password = "Shopper-Password-123!@#";
@@ -308,8 +305,7 @@ public sealed class StaffAuthAndRbacIntegrationTests
     [Fact]
     public async Task AuditDbContext_blocks_direct_updates_or_deletes_and_retention_purges_only_expired_rows()
     {
-        await using var factory = new AdminApiTestFactory();
-        await factory.InitializeDatabaseAsync();
+        await factory.ResetStateAsync();
 
         await using (var scope = factory.Services.CreateAsyncScope())
         {

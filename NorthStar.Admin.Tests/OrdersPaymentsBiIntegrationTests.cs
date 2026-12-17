@@ -30,7 +30,8 @@ using PaymentCurrency = NorthStar.Domain.Payments.ValueObjects.Currency;
 
 namespace NorthStar.Admin.Tests;
 
-public sealed class OrdersPaymentsBiIntegrationTests
+[Collection(AdminApiTestCollection.Name)]
+public sealed class OrdersPaymentsBiIntegrationTests(AdminApiTestFactory factory)
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {
@@ -40,8 +41,7 @@ public sealed class OrdersPaymentsBiIntegrationTests
     [Fact]
     public async Task OrdersAdmin_MultiWarehouseShipmentsNotesPrivacyAndPhysicalReturns_WorkEndToEnd()
     {
-        await using var factory = new AdminApiTestFactory();
-        await factory.InitializeDatabaseAsync();
+        await factory.ResetStateAsync();
 
         var (adminClient, _, _, _) = await factory.CreateAuthenticatedStaffClientAsync(
             "orders.super@northstar.test", "Orders Super", StaffRoles.SuperAdmin);
@@ -272,8 +272,7 @@ public sealed class OrdersPaymentsBiIntegrationTests
     [Fact]
     public async Task DashboardBiReportsWishlistAndPaymentLedger_RoleScopedAndAccurate()
     {
-        await using var factory = new AdminApiTestFactory();
-        await factory.InitializeDatabaseAsync();
+        await factory.ResetStateAsync();
 
         var (superClient, _, _, _) = await factory.CreateAuthenticatedStaffClientAsync(
             "bi.super@northstar.test", "BI Super", StaffRoles.SuperAdmin);
@@ -432,8 +431,7 @@ public sealed class OrdersPaymentsBiIntegrationTests
     [Fact]
     public async Task CashOnDelivery_EndToEnd_CheckoutFulfillmentCashCollectionSecurityAndCancellation_WorkCorrectly()
     {
-        await using var factory = new AdminApiTestFactory();
-        await factory.InitializeDatabaseAsync();
+        await factory.ResetStateAsync();
 
         var (superClient, _, _, _) = await factory.CreateAuthenticatedStaffClientAsync(
             "cod.super@northstar.test", "COD Super", StaffRoles.SuperAdmin);

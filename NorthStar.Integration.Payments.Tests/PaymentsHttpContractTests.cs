@@ -8,7 +8,15 @@ using Xunit;
 
 namespace NorthStar.Integration.Payments.Tests;
 
-public sealed class PaymentsHttpContractTests
+public sealed class PaymentsHttpContractFixture : IAsyncLifetime
+{
+    internal PaymentsApiFactory Factory { get; } = new(relaxRateLimiting: true);
+
+    public Task InitializeAsync() => Task.CompletedTask;
+    public Task DisposeAsync() => Factory.DisposeAsync().AsTask();
+}
+
+public sealed class PaymentsHttpContractTests(PaymentsHttpContractFixture fixture) : IClassFixture<PaymentsHttpContractFixture>
 {
     [Theory]
     [InlineData("GET", "/api/payments/orders/11111111-1111-1111-1111-111111111111")]
@@ -16,8 +24,7 @@ public sealed class PaymentsHttpContractTests
     [InlineData("GET", "/api/payments/sessions/cs_test_123")]
     public async Task Protected_payment_endpoints_challenge_unauthenticated_requests(string method, string path)
     {
-        await using var factory = new PaymentsApiFactory();
-        using var client = factory.CreateClient();
+        using var client = fixture.Factory.CreateClient();
         using var request = new HttpRequestMessage(new HttpMethod(method), path);
 
         using var response = await client.SendAsync(request);
@@ -29,8 +36,7 @@ public sealed class PaymentsHttpContractTests
     [Fact]
     public async Task Stripe_webhook_rejects_missing_or_invalid_signature_with_401_problem_details()
     {
-        await using var factory = new PaymentsApiFactory();
-        using var anonymous = factory.CreateClient();
+        using var anonymous = fixture.Factory.CreateClient();
 
         using var req = new HttpRequestMessage(HttpMethod.Post, "/api/payments/webhooks/stripe")
         {

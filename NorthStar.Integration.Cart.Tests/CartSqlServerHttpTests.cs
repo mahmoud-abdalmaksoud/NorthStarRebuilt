@@ -1,12 +1,15 @@
 using System.Net;
 using System.Net.Http.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using NorthStar.Api.Catalog.Tests;
 using NorthStar.Application.Cart.Commands;
 using NorthStar.Application.Cart.Queries;
 using NorthStar.Application.Catalog.Common;
 using NorthStar.Application.Inventory.Queries;
+using NorthStar.Infrastructure.Cart;
+using NorthStar.Infrastructure.Catalog;
 using NorthStar.Persistence.Cart;
 using NorthStar.Persistence.Catalog;
 using NorthStar.Persistence.Catalog.Tests;
@@ -16,7 +19,7 @@ using Xunit;
 
 namespace NorthStar.Integration.Cart.Tests;
 
-public sealed class CartSqlServerHttpTests
+public sealed class CartSqlServerHttpTests(ReusableSqlDatabaseFixture dbFixture) : IClassFixture<ReusableSqlDatabaseFixture>
 {
     private const string CartPath = "/api/cart";
     private const string ItemsPath = CartPath + "/items";
@@ -25,16 +28,26 @@ public sealed class CartSqlServerHttpTests
     [SqlServerFact]
     public async Task Development_initialization_applies_the_cart_migration()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync(initializeSchema: false);
+        var database = await dbFixture.GetCleanEmptyDatabaseAsync();
         await Program.Main(
         [
             "--environment", "Development",
             "--ConnectionStrings:Catalog", database.ConnectionString,
+            "--DatabaseLogging:Enabled", "false",
+            "--Caching:Redis:Enabled", "false",
+            "--Elasticsearch:Enabled", "false",
             "--initialize-cart"
         ]);
 
-        await using var factory = new CatalogApiFactory(database.ConnectionString);
-        await using var scope = factory.Services.CreateAsyncScope();
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:Catalog"] = database.ConnectionString })
+            .Build();
+        await using var services = new ServiceCollection()
+            .AddLogging()
+            .AddCatalogInfrastructure(config)
+            .AddCartInfrastructure(database.ConnectionString)
+            .BuildServiceProvider();
+        await using var scope = services.CreateAsyncScope();
         var cart = scope.ServiceProvider.GetRequiredService<CartDbContext>();
         Assert.Equal(cart.Database.GetMigrations(), await cart.Database.GetAppliedMigrationsAsync());
         Assert.Empty(await cart.Carts.ToListAsync());
@@ -45,7 +58,7 @@ public sealed class CartSqlServerHttpTests
     [SqlServerFact]
     public async Task Cart_routes_use_live_catalog_data_and_scope_all_operations_to_the_signed_in_user()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync(initializeSchema: false);
+        var database = await dbFixture.GetCleanEmptyDatabaseAsync();
         await using var factory = new CatalogApiFactory(database.ConnectionString);
 
         await using (var scope = factory.Services.CreateAsyncScope())

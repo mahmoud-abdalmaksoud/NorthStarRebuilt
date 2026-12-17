@@ -2,6 +2,8 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.DependencyInjection;
 using NorthStar.Application.Catalog.Common;
 using NorthStar.Application.Catalog.Products.Queries;
 using NorthStar.Domain.Products;
@@ -11,15 +13,59 @@ using Xunit;
 
 namespace NorthStar.Api.Catalog.Tests;
 
-public sealed class SqlServerHttpTests
+[CollectionDefinition(Name)]
+public sealed class SqlServerHttpCollection : ICollectionFixture<SqlServerHttpFixture>
+{
+    public const string Name = "SqlServerHttp";
+}
+
+public sealed class SqlServerHttpFixture : IAsyncLifetime
+{
+    private SqlServerTestDatabase? _database;
+    private CatalogApiFactory? _factory;
+
+    internal SqlServerTestDatabase Database =>
+        _database ?? throw new InvalidOperationException("SQL Server test database is not initialized.");
+
+    internal CatalogApiFactory Factory =>
+        _factory ?? throw new InvalidOperationException("SQL Server API factory is not initialized.");
+
+    public async Task InitializeAsync()
+    {
+        if (SqlServerTestDatabase.SkipReason is not null)
+            return;
+
+        _database = await SqlServerTestDatabase.CreateAsync();
+        _factory = new CatalogApiFactory(_database.ConnectionString, relaxRateLimiting: true);
+    }
+
+    internal async Task<SqlServerTestDatabase> ResetAsync()
+    {
+        await Database.ResetDataAsync();
+        if (Factory.Services.GetService<IMemoryCache>() is MemoryCache memoryCache)
+            memoryCache.Clear();
+        return Database;
+    }
+
+    public async Task DisposeAsync()
+    {
+        if (_factory is not null)
+            await _factory.DisposeAsync();
+        if (_database is not null)
+            await _database.DisposeAsync();
+    }
+}
+
+[Collection(SqlServerHttpCollection.Name)]
+public sealed class SqlServerHttpTests(SqlServerHttpFixture fixture)
 {
     private const string Admin = "/api/catalog/admin/products";
 
     [SqlServerFact]
     public async Task Http_mutations_persist_aggregates_enforce_versions_and_preserve_deleted_visibility()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync();
-        await using var factory = new CatalogApiFactory(database.ConnectionString);
+        var database = await fixture.ResetAsync();
+        var factory = fixture.Factory;
         using var client = factory.CreateAdminClient();
         using var created = await client.PostAsJsonAsync(Admin, new { name = "Jacket", sku = "HTTP-JACKET", basePrice = 100m });
         Assert.Equal(HttpStatusCode.Created, created.StatusCode);
@@ -169,7 +215,7 @@ public sealed class SqlServerHttpTests
     [SqlServerFact]
     public async Task Http_reads_validate_and_page_in_sql_and_review_moderation_uses_root_version()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync();
+        var database = await fixture.ResetAsync();
         var parent = Category.Create(CategoryId.New(), CategoryName.From("Clothing"));
         var category = Category.Create(CategoryId.New(), CategoryName.From("Jackets"), parent);
         var brand = Brand.Create(BrandId.New(), BrandName.From("North Star"));
@@ -201,7 +247,7 @@ public sealed class SqlServerHttpTests
             await context.SaveChangesAsync();
         }
 
-        await using var factory = new CatalogApiFactory(database.ConnectionString);
+        var factory = fixture.Factory;
         using var client = factory.CreateAdminClient();
         var page = await client.GetFromJsonAsync<PagedResult<ProductSummaryDto>>("/api/catalog/products?search=jacket&pageSize=1&sort=name&descending=false");
         Assert.Equal(2, page!.TotalCount);

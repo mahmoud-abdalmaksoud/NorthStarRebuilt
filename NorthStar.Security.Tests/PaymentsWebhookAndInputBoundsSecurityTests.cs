@@ -13,12 +13,13 @@ using NorthStar.Domain.Products.ValueObjects;
 
 namespace NorthStar.Security.Tests;
 
-public sealed class PaymentsWebhookAndInputBoundsSecurityTests
+[Collection(DefaultSecurityApiCollection.Name)]
+public sealed class PaymentsWebhookAndInputBoundsSecurityTests(DefaultSecurityApiFixture shared)
 {
     [Fact]
     public async Task Payments_module_executes_fluent_validation_and_rejects_empty_guid_with_400()
     {
-        await using var factory = new SecurityTestApiFactory();
+        var factory = shared.Factory;
         using var customer = factory.CreateAuthenticatedClient("customer-payments");
 
         using var response = await customer.PostAsync($"/api/payments/orders/{Guid.Empty}/checkout-session", content: null);
@@ -51,7 +52,7 @@ public sealed class PaymentsWebhookAndInputBoundsSecurityTests
     [Fact]
     public async Task Unbounded_pagination_page_overflow_and_invalid_order_number_return_400_not_500()
     {
-        await using var factory = new SecurityTestApiFactory();
+        var factory = shared.Factory;
         using var customer = factory.CreateAuthenticatedClient("customer-page");
         using var admin = factory.CreateStaffClient("admin-page", NorthStar.Application.Common.Security.StaffRoles.SuperAdmin);
 

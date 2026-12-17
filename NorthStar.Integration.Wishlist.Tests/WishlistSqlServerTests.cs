@@ -4,6 +4,7 @@ using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using NorthStar.Api.Catalog.Tests;
 using NorthStar.Application.Catalog.Common;
@@ -12,6 +13,7 @@ using NorthStar.Application.Wishlist.Abstractions;
 using NorthStar.Application.Wishlist.Commands;
 using NorthStar.Application.Wishlist.Queries;
 using NorthStar.Domain.Wishlist;
+using NorthStar.Infrastructure.Wishlist;
 using NorthStar.Persistence.Catalog;
 using NorthStar.Persistence.Catalog.Tests;
 using NorthStar.Persistence.Inventory;
@@ -22,7 +24,69 @@ using SavedWishlist = NorthStar.Domain.Wishlist.Wishlist;
 
 namespace NorthStar.Integration.Wishlist.Tests;
 
-public sealed class WishlistSqlServerTests
+public sealed class WishlistSqlServerFixture : IAsyncLifetime
+{
+    private SqlServerTestDatabase? _database;
+    private CatalogApiFactory? _factory;
+    private bool _schemaMigrated;
+
+    internal SqlServerTestDatabase Database =>
+        _database ?? throw new InvalidOperationException("SQL Server test database is not initialized.");
+
+    internal CatalogApiFactory Factory =>
+        _factory ?? throw new InvalidOperationException("Wishlist API factory is not initialized.");
+
+    public async Task InitializeAsync()
+    {
+        if (SqlServerTestDatabase.SkipReason is not null)
+            return;
+
+        _database = await SqlServerTestDatabase.CreateAsync(initializeSchema: false);
+        _factory = new CatalogApiFactory(_database.ConnectionString, relaxRateLimiting: true);
+        await EnsureAllMigratedAsync();
+    }
+
+    private async Task EnsureAllMigratedAsync()
+    {
+        if (_schemaMigrated)
+            return;
+
+        await Database.ResetSchemaAsync();
+        await using var scope = Factory.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<CatalogDbContext>().Database.MigrateAsync();
+        await scope.ServiceProvider.GetRequiredService<WishlistDbContext>().Database.MigrateAsync();
+        await scope.ServiceProvider.GetRequiredService<InventoryDbContext>().Database.MigrateAsync();
+        _schemaMigrated = true;
+    }
+
+    internal async Task<SqlServerTestDatabase> ResetToCatalogOnlyAsync()
+    {
+        await Database.ResetSchemaAsync();
+        await using (var catalog = Database.CreateContext())
+            await catalog.Database.EnsureCreatedAsync();
+        _schemaMigrated = false;
+        return Database;
+    }
+
+    internal async Task<CatalogApiFactory> ResetAndGetFactoryAsync()
+    {
+        await EnsureAllMigratedAsync();
+        await Database.ResetDataAsync();
+        if (Factory.Services.GetService<IMemoryCache>() is MemoryCache memoryCache)
+            memoryCache.Clear();
+        return Factory;
+    }
+
+    public async Task DisposeAsync()
+    {
+        if (_factory is not null)
+            await _factory.DisposeAsync();
+        if (_database is not null)
+            await _database.DisposeAsync();
+    }
+}
+
+public sealed class WishlistSqlServerTests(WishlistSqlServerFixture shared) : IClassFixture<WishlistSqlServerFixture>
 {
     private const string WishlistPath = "/api/wishlist";
     private const string ItemsPath = WishlistPath + "/items";
@@ -31,14 +95,7 @@ public sealed class WishlistSqlServerTests
     [SqlServerFact]
     public async Task Signed_in_customers_manage_their_own_wishlist_with_paged_live_catalog_details()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync(initializeSchema: false);
-        await using var factory = new CatalogApiFactory(database.ConnectionString);
-        await using (var scope = factory.Services.CreateAsyncScope())
-        {
-            await scope.ServiceProvider.GetRequiredService<CatalogDbContext>().Database.MigrateAsync();
-            await scope.ServiceProvider.GetRequiredService<WishlistDbContext>().Database.MigrateAsync();
-            await scope.ServiceProvider.GetRequiredService<InventoryDbContext>().Database.MigrateAsync();
-        }
+        var factory = await shared.ResetAndGetFactoryAsync();
 
         using var admin = factory.CreateAdminClient();
         using var owner = WishlistHttpContractTests.CreateCustomerClient(factory, "alice");
@@ -143,16 +200,22 @@ public sealed class WishlistSqlServerTests
     [SqlServerFact]
     public async Task Migration_has_independent_history_and_can_be_rolled_back_and_reapplied()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync();
+        var database = await shared.ResetToCatalogOnlyAsync();
         await Program.Main(
         [
             "--environment", "Development",
             "--ConnectionStrings:Catalog", database.ConnectionString,
+            "--DatabaseLogging:Enabled", "false",
+            "--Caching:Redis:Enabled", "false",
+            "--Elasticsearch:Enabled", "false",
             "--initialize-wishlist"
         ]);
 
-        await using var factory = new CatalogApiFactory(database.ConnectionString);
-        await using var scope = factory.Services.CreateAsyncScope();
+        await using var services = new ServiceCollection()
+            .AddLogging()
+            .AddWishlistInfrastructure(database.ConnectionString)
+            .BuildServiceProvider();
+        await using var scope = services.CreateAsyncScope();
         var context = scope.ServiceProvider.GetRequiredService<WishlistDbContext>();
         await context.Database.MigrateAsync();
         Assert.Equal(context.Database.GetMigrations(), await context.Database.GetAppliedMigrationsAsync());
@@ -169,14 +232,12 @@ public sealed class WishlistSqlServerTests
     [SqlServerFact]
     public async Task Constraints_and_rowversion_enforce_ownership_uniqueness_and_atomic_changes()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync(initializeSchema: false);
-        await using var factory = new CatalogApiFactory(database.ConnectionString);
+        var factory = await shared.ResetAndGetFactoryAsync();
         await using var firstScope = factory.Services.CreateAsyncScope();
         await using var secondScope = factory.Services.CreateAsyncScope();
         var first = firstScope.ServiceProvider;
         var second = secondScope.ServiceProvider;
         var context = first.GetRequiredService<WishlistDbContext>();
-        await context.Database.MigrateAsync();
 
         var wishlist = SavedWishlist.Create("customer");
         var productId = Guid.NewGuid();

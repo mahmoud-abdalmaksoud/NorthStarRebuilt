@@ -14,12 +14,13 @@ using Xunit;
 
 namespace NorthStar.Infrastructure.Auth.Tests;
 
-public sealed class RefreshTokenServiceTests
+[Collection(AuthSqlCollection.Name)]
+public sealed class RefreshTokenServiceTests(AuthUseCaseFixture shared)
 {
     [SqlServerFact]
     public async Task Existing_identity_users_can_issue_hashed_tokens_with_an_absolute_lifetime()
     {
-        await using var fixture = await SqlServerTestDatabase.CreateAsync(initializeSchema: false);
+        var fixture = await shared.ResetToEmptySchemaAsync();
         var clock = new TestClock();
         await using var provider = CreateProvider(fixture.ConnectionString, clock, lifetimeDays: 4);
         await using var scope = provider.CreateAsyncScope();
@@ -70,11 +71,10 @@ public sealed class RefreshTokenServiceTests
     [SqlServerFact]
     public async Task Concurrent_rotation_succeeds_once_and_replay_invalidates_only_that_family()
     {
-        await using var fixture = await SqlServerTestDatabase.CreateAsync(initializeSchema: false);
+        var fixture = await shared.ResetAllDataAsync();
         await using var provider = CreateProvider(fixture.ConnectionString, new TestClock());
         await using var scope = provider.CreateAsyncScope();
         var database = scope.ServiceProvider.GetRequiredService<AuthDbContext>();
-        await database.Database.MigrateAsync();
         var user = await CreateUserAsync(scope.ServiceProvider, "customer");
         var refreshTokens = scope.ServiceProvider.GetRequiredService<IRefreshTokenService>();
         var original = await IssueAsync(refreshTokens, user);
@@ -98,13 +98,12 @@ public sealed class RefreshTokenServiceTests
     [SqlServerFact]
     public async Task Logout_checks_ownership_and_a_changed_identity_stamp_invalidates_previous_sessions()
     {
-        await using var fixture = await SqlServerTestDatabase.CreateAsync(initializeSchema: false);
+        var fixture = await shared.ResetAllDataAsync();
         var clock = new TestClock();
         await using var provider = CreateProvider(fixture.ConnectionString, clock);
         await using var scope = provider.CreateAsyncScope();
         var services = scope.ServiceProvider;
         var database = services.GetRequiredService<AuthDbContext>();
-        await database.Database.MigrateAsync();
         var owner = await CreateUserAsync(services, "owner");
         var otherUser = await CreateUserAsync(services, "other-user");
         var refreshTokens = services.GetRequiredService<IRefreshTokenService>();
@@ -172,6 +171,9 @@ public sealed class RefreshTokenServiceTests
         Assert.True(result.Succeeded);
         return user;
     }
+
+    internal static ServiceProvider CreateDefaultProvider(string connectionString) =>
+        CreateProvider(connectionString, new TestClock());
 
     private static ServiceProvider CreateProvider(string connectionString, TestClock clock, int? lifetimeDays = null)
     {

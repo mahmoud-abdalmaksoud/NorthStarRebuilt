@@ -18,7 +18,15 @@ using Xunit;
 
 namespace NorthStar.Integration.Orders.Tests;
 
-public sealed class OrdersHttpContractTests
+public sealed class OrdersHttpContractFixture : IAsyncLifetime
+{
+    internal CatalogApiFactory Factory { get; } = new(relaxRateLimiting: true);
+
+    public Task InitializeAsync() => Task.CompletedTask;
+    public Task DisposeAsync() => Factory.DisposeAsync().AsTask();
+}
+
+public sealed class OrdersHttpContractTests(OrdersHttpContractFixture fixture) : IClassFixture<OrdersHttpContractFixture>
 {
     [Theory]
     [InlineData("GET", "/api/checkout/summary")]
@@ -34,8 +42,7 @@ public sealed class OrdersHttpContractTests
     [InlineData("POST", "/api/admin/orders/11111111-1111-1111-1111-111111111111/refund")]
     public async Task Protected_checkout_and_order_endpoints_challenge_unauthenticated_requests(string method, string path)
     {
-        await using var factory = new CatalogApiFactory();
-        using var client = factory.CreateClient();
+        using var client = fixture.Factory.CreateClient();
         using var request = new HttpRequestMessage(new HttpMethod(method), path);
 
         using var response = await client.SendAsync(request);
@@ -52,8 +59,7 @@ public sealed class OrdersHttpContractTests
     [InlineData("POST", "/api/admin/orders/11111111-1111-1111-1111-111111111111/refund")]
     public async Task Admin_order_endpoints_forbid_customer_tokens(string method, string path)
     {
-        await using var factory = new CatalogApiFactory();
-        using var customer = CreateCustomerClient(factory, "customer-1");
+        using var customer = CreateCustomerClient(fixture.Factory, "customer-1");
         using var request = new HttpRequestMessage(new HttpMethod(method), path);
         if (method == "POST")
             request.Content = JsonContent.Create(new { reason = "test" });
@@ -65,8 +71,7 @@ public sealed class OrdersHttpContractTests
     [Fact]
     public async Task PlaceOrder_requires_IdempotencyKey_header_and_validates_payload_with_problem_details()
     {
-        await using var factory = new CatalogApiFactory();
-        using var customer = CreateCustomerClient(factory, "customer-1");
+        using var customer = CreateCustomerClient(fixture.Factory, "customer-1");
 
         using var response = await customer.PostAsJsonAsync("/api/checkout/place-order", new
         {
@@ -87,8 +92,7 @@ public sealed class OrdersHttpContractTests
     [Fact]
     public async Task Payment_webhook_rejects_missing_or_invalid_signature_with_401_problem_details()
     {
-        await using var factory = new CatalogApiFactory();
-        using var anonymous = factory.CreateClient();
+        using var anonymous = fixture.Factory.CreateClient();
 
         using var req = new HttpRequestMessage(HttpMethod.Post, "/api/orders/payments/webhook")
         {

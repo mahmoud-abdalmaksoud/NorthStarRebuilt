@@ -12,13 +12,13 @@ using Xunit;
 
 namespace NorthStar.Admin.Tests;
 
-public sealed class CatalogAndInventoryAdminIntegrationTests
+[Collection(AdminApiTestCollection.Name)]
+public sealed class CatalogAndInventoryAdminIntegrationTests(AdminApiTestFactory factory)
 {
     [Fact]
     public async Task CategoryLifecycle_HierarchyVisibilityArchiveBlockersRestoreAndAudit_EnforcedEndToEnd()
     {
-        await using var factory = new AdminApiTestFactory();
-        await factory.InitializeDatabaseAsync();
+        await factory.ResetStateAsync();
 
         var (client, _, _, _) = await factory.CreateAuthenticatedStaffClientAsync(
             "catalog.mgr@northstar.test", "Catalog Manager", StaffRoles.ProductManager);
@@ -139,8 +139,7 @@ public sealed class CatalogAndInventoryAdminIntegrationTests
     [Fact]
     public async Task Inventory_IdempotencyAlertsReconciliationAndReturnRestock_EnforcedEndToEnd()
     {
-        await using var factory = new AdminApiTestFactory();
-        await factory.InitializeDatabaseAsync();
+        await factory.ResetStateAsync();
 
         var (adminClient, _, _, _) = await factory.CreateAuthenticatedStaffClientAsync(
             "ops.super@northstar.test", "Ops Admin", StaffRoles.SuperAdmin);

@@ -7,12 +7,13 @@ using Xunit;
 
 namespace NorthStar.Persistence.Catalog.Tests;
 
-public sealed class CatalogPersistenceTests
+[Collection(CatalogDatabaseCollection.Name)]
+public sealed class CatalogPersistenceTests(CatalogDatabaseFixture fixture)
 {
     [SqlServerFact]
     public async Task Aggregate_round_trip_preserves_values_shared_images_and_audit_metadata()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync();
+        var database = await fixture.ResetAndGetDatabaseAsync();
         var original = CatalogTestData.CreateAggregate();
         await using (var write = database.CreateContext())
         {
@@ -80,7 +81,7 @@ public sealed class CatalogPersistenceTests
     [SqlServerFact]
     public async Task Nullable_and_empty_values_round_trip_without_automatic_audit_stamping()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync();
+        var database = await fixture.ResetAndGetDatabaseAsync();
         var product = Product.Create(ProductId.New(), ProductName.From("Product"), default,
             ProductPrice.From(0), ProductSku.From("EMPTY"));
         var variant = ProductVariant.Create(ProductVariantId.New(), product.Id, ProductVariantSize.From("One size"),
@@ -111,7 +112,7 @@ public sealed class CatalogPersistenceTests
     [SqlServerFact]
     public async Task Optional_product_references_can_be_cleared_without_deleting_catalog_entities()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync();
+        var database = await fixture.ResetAndGetDatabaseAsync();
         var product = CatalogTestData.CreateAggregate();
         await using var context = database.CreateContext();
         context.Add(product);
@@ -134,7 +135,7 @@ public sealed class CatalogPersistenceTests
     [SqlServerFact]
     public async Task Category_parent_can_be_moved_and_cleared_without_touching_ancestors()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync();
+        var database = await fixture.ResetAndGetDatabaseAsync();
         var originalParent = Category.Create(CategoryId.New(), CategoryName.From("Clothing"));
         var newParent = Category.Create(CategoryId.New(), CategoryName.From("Sale"));
         var child = Category.Create(CategoryId.New(), CategoryName.From("Jackets"), originalParent);
@@ -166,7 +167,7 @@ public sealed class CatalogPersistenceTests
     [SqlServerFact]
     public async Task Reloaded_aggregate_can_update_values_add_children_and_change_primary_image()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync();
+        var database = await fixture.ResetAndGetDatabaseAsync();
         var product = CatalogTestData.CreateAggregate();
         await using var context = database.CreateContext();
         context.Add(product);
@@ -207,7 +208,7 @@ public sealed class CatalogPersistenceTests
     [SqlServerFact]
     public async Task Domain_child_removal_deletes_orphans_and_shared_image_links()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync();
+        var database = await fixture.ResetAndGetDatabaseAsync();
         var product = CatalogTestData.CreateAggregate();
         await using var context = database.CreateContext();
         context.Add(product);
@@ -240,7 +241,7 @@ public sealed class CatalogPersistenceTests
     [SqlServerFact]
     public async Task Physical_product_deletion_is_rejected_and_keeps_children_and_join_rows()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync();
+        var database = await fixture.ResetAndGetDatabaseAsync();
         var product = CatalogTestData.CreateAggregate();
         await using var context = database.CreateContext();
         context.Add(product);
@@ -263,7 +264,7 @@ public sealed class CatalogPersistenceTests
     [SqlServerFact]
     public async Task Referenced_brand_category_and_parent_deletion_is_rejected_without_nulling_references()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync();
+        var database = await fixture.ResetAndGetDatabaseAsync();
         var product = CatalogTestData.CreateAggregate();
         await using var context = database.CreateContext();
         context.Add(product);
@@ -285,7 +286,7 @@ public sealed class CatalogPersistenceTests
     [SqlServerFact]
     public async Task Product_skus_are_globally_unique()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync();
+        var database = await fixture.ResetAndGetDatabaseAsync();
         await using var context = database.CreateContext();
         context.AddRange(CatalogTestData.CreateProduct("SAME"), CatalogTestData.CreateProduct(" same "));
         await AssertDatabaseViolationAsync(() => context.SaveChangesAsync(), 2601, 2627);
@@ -294,7 +295,7 @@ public sealed class CatalogPersistenceTests
     [SqlServerFact]
     public async Task Variant_skus_are_globally_unique_across_products()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync();
+        var database = await fixture.ResetAndGetDatabaseAsync();
         await using var context = database.CreateContext();
         var first = CatalogTestData.CreateProduct("FIRST");
         var second = CatalogTestData.CreateProduct("SECOND");
@@ -307,7 +308,7 @@ public sealed class CatalogPersistenceTests
     [SqlServerFact]
     public async Task Product_and_variant_skus_have_separate_global_namespaces()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync();
+        var database = await fixture.ResetAndGetDatabaseAsync();
         await using var context = database.CreateContext();
         var first = CatalogTestData.CreateProduct("SHARED");
         var second = CatalogTestData.CreateProduct("SECOND");
@@ -321,7 +322,7 @@ public sealed class CatalogPersistenceTests
     [SqlServerFact]
     public async Task Join_foreign_keys_reject_images_from_another_product()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync();
+        var database = await fixture.ResetAndGetDatabaseAsync();
         await using var context = database.CreateContext();
         var first = CatalogTestData.CreateProduct("FIRST");
         var variant = CatalogTestData.CreateVariant(first);
@@ -351,7 +352,7 @@ public sealed class CatalogPersistenceTests
     [InlineData("UPDATE [Categories] SET [ParentCategoryId] = [Id]")]
     public async Task Database_checks_reject_invalid_data_even_when_domain_factories_are_bypassed(string sql)
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync();
+        var database = await fixture.ResetAndGetDatabaseAsync();
         await using var context = database.CreateContext();
         context.Add(CatalogTestData.CreateAggregate());
         await context.SaveChangesAsync();

@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using Microsoft.AspNetCore.Hosting;
@@ -15,9 +16,24 @@ using NorthStarRebuilt;
 
 namespace NorthStar.Security.Tests;
 
+[CollectionDefinition(Name)]
+public sealed class DefaultSecurityApiCollection : ICollectionFixture<DefaultSecurityApiFixture>
+{
+    public const string Name = "DefaultSecurityApi";
+}
+
+public sealed class DefaultSecurityApiFixture : IAsyncLifetime
+{
+    internal SecurityTestApiFactory Factory { get; } = new(relaxRateLimiting: true);
+
+    public Task InitializeAsync() => Task.CompletedTask;
+    public Task DisposeAsync() => Factory.DisposeAsync().AsTask();
+}
+
 internal sealed class SecurityTestApiFactory(
     string environment = "Production",
-    Dictionary<string, string?>? extraConfig = null) : WebApplicationFactory<Program>
+    Dictionary<string, string?>? extraConfig = null,
+    bool relaxRateLimiting = false) : WebApplicationFactory<Program>
 {
     internal const string JwtIssuer = "NorthStar.Security.Api";
     internal const string JwtAudience = "NorthStar.Security.Client";
@@ -25,7 +41,7 @@ internal sealed class SecurityTestApiFactory(
     internal string JwtSecretKey { get; } = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
     internal string PreviousJwtSecretKey { get; } = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
 
-    private readonly Dictionary<Guid, StaffSessionValidationResult> _activeStaffSessions = [];
+    private readonly ConcurrentDictionary<Guid, StaffSessionValidationResult> _activeStaffSessions = new();
 
     internal HttpClient CreateAuthenticatedClient(string subject, params string[] roles)
     {
@@ -91,6 +107,10 @@ internal sealed class SecurityTestApiFactory(
         var hostConfig = new Dictionary<string, string?>
         {
             ["ConnectionStrings:Catalog"] = "Server=unused;Database=SecurityTests;Integrated Security=True;TrustServerCertificate=True",
+            ["ConnectionStrings:Redis"] = "",
+            ["Caching:Redis:Enabled"] = "false",
+            ["Elasticsearch:Enabled"] = "false",
+            ["Elasticsearch:AutoIndexOnStartup"] = "false",
             [HostDefaults.EnvironmentKey] = environment,
             ["DatabaseLogging:Enabled"] = "false",
             ["LogRetention:Enabled"] = "false",
@@ -119,6 +139,17 @@ internal sealed class SecurityTestApiFactory(
         {
             var appConfig = new Dictionary<string, string?>
             {
+                ["ConnectionStrings:Redis"] = "",
+                ["Caching:Redis:Enabled"] = "false",
+                ["Elasticsearch:Enabled"] = "false",
+                ["Elasticsearch:AutoIndexOnStartup"] = "false",
+                ["Serilog:MinimumLevel:Default"] = "Warning",
+                ["Serilog:MinimumLevel:Override:NorthStar"] = "Warning",
+                ["Serilog:MinimumLevel:Override:NorthStar.Infrastructure.Caching"] = "Warning",
+                ["Serilog:MinimumLevel:Override:NorthStarRebuilt"] = "Warning",
+                ["Serilog:MinimumLevel:Override:Microsoft.Hosting.Lifetime"] = "Warning",
+                ["Serilog:MinimumLevel:Override:Microsoft.AspNetCore.ResponseCaching.ResponseCachingMiddleware"] = "Warning",
+                ["Serilog:MinimumLevel:Override:Microsoft.Extensions.Caching.Hybrid"] = "Warning",
                 ["Jwt:Issuer"] = JwtIssuer,
                 ["Jwt:Audience"] = JwtAudience,
                 ["Jwt:SecretKey"] = JwtSecretKey,
@@ -137,6 +168,17 @@ internal sealed class SecurityTestApiFactory(
                 ["Security:Cors:AllowCredentials"] = "true"
             };
 
+            if (relaxRateLimiting)
+            {
+                appConfig["Security:RateLimiting:GlobalAuthenticatedPermitsPerMinute"] = "10000";
+                appConfig["Security:RateLimiting:GlobalAnonymousPermitsPerMinute"] = "10000";
+                appConfig["Security:RateLimiting:CredentialPermitsPerMinute"] = "10000";
+                appConfig["Security:RateLimiting:CheckoutPermitsPerMinute"] = "10000";
+                appConfig["Security:RateLimiting:CatalogSearchPermitsPerMinute"] = "10000";
+                appConfig["Security:RateLimiting:WebhookPermitsPerMinute"] = "10000";
+                appConfig["Security:RateLimiting:HealthProbePermitsPerMinute"] = "10000";
+            }
+
             if (extraConfig is not null)
             {
                 foreach (var pair in extraConfig)
@@ -153,7 +195,7 @@ internal sealed class SecurityTestApiFactory(
         });
     }
 
-    private sealed class StubStaffSessionValidator(Dictionary<Guid, StaffSessionValidationResult> sessions) : IStaffSessionValidator
+    private sealed class StubStaffSessionValidator(ConcurrentDictionary<Guid, StaffSessionValidationResult> sessions) : IStaffSessionValidator
     {
         public Task<StaffSessionValidationResult> ValidateAsync(
             string userId, Guid sessionId, int tokenPermissionVersion, bool isBackgroundPoll, CancellationToken cancellationToken = default)

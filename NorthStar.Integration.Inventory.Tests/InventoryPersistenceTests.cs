@@ -17,13 +17,85 @@ using Xunit;
 
 namespace NorthStar.Integration.Inventory.Tests;
 
-public sealed class InventoryPersistenceTests
+[CollectionDefinition(Name)]
+public sealed class InventoryPersistenceCollection : ICollectionFixture<InventoryPersistenceFixture>
+{
+    public const string Name = "InventoryPersistence";
+}
+
+public sealed class InventoryPersistenceFixture : IAsyncLifetime
+{
+    private SqlServerTestDatabase? _database;
+    private ServiceProvider? _services;
+    private bool _schemaReady;
+
+    internal SqlServerTestDatabase Database =>
+        _database ?? throw new InvalidOperationException("SQL Server test database is not initialized.");
+
+    internal ServiceProvider Services =>
+        _services ?? throw new InvalidOperationException("Inventory service provider is not initialized.");
+
+    public async Task InitializeAsync()
+    {
+        if (SqlServerTestDatabase.SkipReason is not null)
+            return;
+
+        _database = await SqlServerTestDatabase.CreateAsync(initializeSchema: false);
+        _services = new ServiceCollection()
+            .AddLogging()
+            .AddInventoryApplication()
+            .AddInventoryInfrastructure(_database.ConnectionString)
+            .AddCatalogPersistence(_database.ConnectionString)
+            .BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
+        await EnsureSchemaReadyAsync();
+    }
+
+    private async Task EnsureSchemaReadyAsync()
+    {
+        if (_schemaReady)
+            return;
+
+        await Database.ResetSchemaAsync();
+        await using (var catalog = Database.CreateContext())
+            await catalog.Database.EnsureCreatedAsync();
+
+        await using var scope = Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<InventoryDbContext>().Database.MigrateAsync();
+        _schemaReady = true;
+    }
+
+    internal async Task<(SqlServerTestDatabase Database, ServiceProvider Services)> ResetToCatalogOnlyAsync()
+    {
+        await Database.ResetSchemaAsync();
+        await using (var catalog = Database.CreateContext())
+            await catalog.Database.EnsureCreatedAsync();
+        _schemaReady = false;
+        return (Database, Services);
+    }
+
+    internal async Task<(SqlServerTestDatabase Database, ServiceProvider Services)> ResetAsync()
+    {
+        await EnsureSchemaReadyAsync();
+        await Database.ResetDataAsync();
+        return (Database, Services);
+    }
+
+    public async Task DisposeAsync()
+    {
+        if (_services is not null)
+            await _services.DisposeAsync();
+        if (_database is not null)
+            await _database.DisposeAsync();
+    }
+}
+
+[Collection(InventoryPersistenceCollection.Name)]
+public sealed class InventoryPersistenceTests(InventoryPersistenceFixture shared)
 {
     [SqlServerFact]
     public async Task Migration_is_repeatable_and_reversible_in_the_shared_database()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync();
-        await using var services = CreateServices(database);
+        var (database, services) = await shared.ResetToCatalogOnlyAsync();
         await using var scope = services.CreateAsyncScope();
         var context = scope.ServiceProvider.GetRequiredService<InventoryDbContext>();
 
@@ -46,11 +118,8 @@ public sealed class InventoryPersistenceTests
     [SqlServerFact]
     public async Task Constraints_unique_indexes_and_movement_immutability_are_enforced()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync();
+        var (database, services) = await shared.ResetAsync();
         var (productId, variantId) = await SeedCatalogProductWithVariantAsync(database);
-
-        await using var services = CreateServices(database);
-        await MigrateInventoryAsync(services);
 
         Guid warehouseId;
         Guid itemId;
@@ -104,11 +173,8 @@ public sealed class InventoryPersistenceTests
     [SqlServerFact]
     public async Task Concurrent_reservations_for_5_available_units_never_oversell()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync();
+        var (database, services) = await shared.ResetAsync();
         var (productId, variantId) = await SeedCatalogProductWithVariantAsync(database);
-
-        await using var services = CreateServices(database);
-        await MigrateInventoryAsync(services);
 
         Guid warehouseId;
         await using (var setupScope = services.CreateAsyncScope())
@@ -159,11 +225,8 @@ public sealed class InventoryPersistenceTests
     [SqlServerFact]
     public async Task Concurrent_fulfill_and_release_on_same_reservation_allows_only_one()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync();
+        var (database, services) = await shared.ResetAsync();
         var (productId, variantId) = await SeedCatalogProductWithVariantAsync(database);
-
-        await using var services = CreateServices(database);
-        await MigrateInventoryAsync(services);
 
         Guid warehouseId;
         Guid reservationId;
@@ -225,11 +288,8 @@ public sealed class InventoryPersistenceTests
     [SqlServerFact]
     public async Task End_to_end_transfer_active_warehouse_availability_and_read_queries()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync();
+        var (database, services) = await shared.ResetAsync();
         var (productId, variantId) = await SeedCatalogProductWithVariantAsync(database);
-
-        await using var services = CreateServices(database);
-        await MigrateInventoryAsync(services);
 
         await using var scope = services.CreateAsyncScope();
         var sender = scope.ServiceProvider.GetRequiredService<ISender>();

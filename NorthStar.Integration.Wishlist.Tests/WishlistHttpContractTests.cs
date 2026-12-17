@@ -11,7 +11,15 @@ using Xunit;
 
 namespace NorthStar.Integration.Wishlist.Tests;
 
-public sealed class WishlistHttpContractTests
+public sealed class WishlistHttpContractFixture : IAsyncLifetime
+{
+    internal CatalogApiFactory Factory { get; } = new(relaxRateLimiting: true);
+
+    public Task InitializeAsync() => Task.CompletedTask;
+    public Task DisposeAsync() => Factory.DisposeAsync().AsTask();
+}
+
+public sealed class WishlistHttpContractTests(WishlistHttpContractFixture fixture) : IClassFixture<WishlistHttpContractFixture>
 {
     [Theory]
     [InlineData("GET", "/api/wishlist")]
@@ -21,8 +29,7 @@ public sealed class WishlistHttpContractTests
     [InlineData("GET", "/api/wishlist/items/11111111-1111-1111-1111-111111111111/exists")]
     public async Task Wishlist_endpoints_challenge_anonymous_requests(string method, string path)
     {
-        await using var factory = new CatalogApiFactory();
-        using var client = factory.CreateClient();
+        using var client = fixture.Factory.CreateClient();
         using var request = new HttpRequestMessage(new HttpMethod(method), path);
         using var response = await client.SendAsync(request);
 
@@ -33,8 +40,7 @@ public sealed class WishlistHttpContractTests
     [Fact]
     public async Task Binding_and_validation_failures_use_shared_problem_details()
     {
-        await using var factory = new CatalogApiFactory();
-        using var client = CreateCustomerClient(factory, "owner");
+        using var client = CreateCustomerClient(fixture.Factory, "owner");
         using var emptyProduct = await client.PostAsJsonAsync("/api/wishlist/items", new { productId = Guid.Empty });
         await AssertProblem(emptyProduct, HttpStatusCode.BadRequest, "wishlist.validation", "productId");
 

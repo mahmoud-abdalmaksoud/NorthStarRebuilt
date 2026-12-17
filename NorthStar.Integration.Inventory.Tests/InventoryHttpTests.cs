@@ -4,6 +4,8 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using NorthStar.Api.Catalog.Tests;
 using NorthStar.Application.Auth;
@@ -11,6 +13,8 @@ using NorthStar.Application.Auth.Abstractions;
 using NorthStar.Application.Catalog.Common;
 using NorthStar.Application.Inventory.Queries;
 using NorthStar.Domain.Inventory.Enums;
+using NorthStar.Infrastructure.Catalog;
+using NorthStar.Infrastructure.Inventory;
 using NorthStar.Persistence.Catalog;
 using NorthStar.Persistence.Catalog.Tests;
 using NorthStar.Persistence.Inventory;
@@ -19,7 +23,65 @@ using Xunit;
 
 namespace NorthStar.Integration.Inventory.Tests;
 
-public sealed class InventoryHttpTests
+public sealed class InventoryHttpFixture : IAsyncLifetime
+{
+    private SqlServerTestDatabase? _database;
+    private CatalogApiFactory? _factory;
+    private bool _schemaMigrated;
+
+    internal SqlServerTestDatabase Database =>
+        _database ?? throw new InvalidOperationException("SQL Server test database is not initialized.");
+
+    internal CatalogApiFactory Factory =>
+        _factory ?? throw new InvalidOperationException("Inventory API factory is not initialized.");
+
+    public async Task InitializeAsync()
+    {
+        if (SqlServerTestDatabase.SkipReason is not null)
+            return;
+
+        _database = await SqlServerTestDatabase.CreateAsync(initializeSchema: false);
+        _factory = new CatalogApiFactory(_database.ConnectionString, relaxRateLimiting: true);
+        await EnsureAllMigratedAsync();
+    }
+
+    private async Task EnsureAllMigratedAsync()
+    {
+        if (_schemaMigrated)
+            return;
+
+        await using var scope = Factory.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<CatalogDbContext>().Database.MigrateAsync();
+        await scope.ServiceProvider.GetRequiredService<InventoryDbContext>().Database.MigrateAsync();
+        _schemaMigrated = true;
+    }
+
+    internal async Task<SqlServerTestDatabase> ResetToEmptySchemaAsync()
+    {
+        await Database.ResetSchemaAsync();
+        _schemaMigrated = false;
+        return Database;
+    }
+
+    internal async Task<CatalogApiFactory> ResetAndGetFactoryAsync()
+    {
+        await EnsureAllMigratedAsync();
+        await Database.ResetDataAsync();
+        if (Factory.Services.GetService<IMemoryCache>() is MemoryCache memoryCache)
+            memoryCache.Clear();
+        return Factory;
+    }
+
+    public async Task DisposeAsync()
+    {
+        if (_factory is not null)
+            await _factory.DisposeAsync();
+        if (_database is not null)
+            await _database.DisposeAsync();
+    }
+}
+
+public sealed class InventoryHttpTests(InventoryHttpFixture shared) : IClassFixture<InventoryHttpFixture>
 {
     private const string ProductsPath = "/api/catalog/admin/products";
     private const string WarehousesPath = "/api/warehouses";
@@ -33,16 +95,26 @@ public sealed class InventoryHttpTests
     [SqlServerFact]
     public async Task Development_initialization_applies_the_inventory_migration()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync(initializeSchema: false);
+        var database = await shared.ResetToEmptySchemaAsync();
         await Program.Main(
         [
             "--environment", "Development",
             "--ConnectionStrings:Catalog", database.ConnectionString,
+            "--DatabaseLogging:Enabled", "false",
+            "--Caching:Redis:Enabled", "false",
+            "--Elasticsearch:Enabled", "false",
             "--initialize-inventory"
         ]);
 
-        await using var factory = new CatalogApiFactory(database.ConnectionString);
-        await using var scope = factory.Services.CreateAsyncScope();
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:Catalog"] = database.ConnectionString })
+            .Build();
+        await using var services = new ServiceCollection()
+            .AddLogging()
+            .AddCatalogInfrastructure(config)
+            .AddInventoryInfrastructure(database.ConnectionString)
+            .BuildServiceProvider();
+        await using var scope = services.CreateAsyncScope();
         var inventory = scope.ServiceProvider.GetRequiredService<InventoryDbContext>();
         Assert.Equal(inventory.Database.GetMigrations(), await inventory.Database.GetAppliedMigrationsAsync());
         Assert.Empty(await inventory.Warehouses.ToListAsync());
@@ -54,14 +126,7 @@ public sealed class InventoryHttpTests
     [SqlServerFact]
     public async Task End_to_end_http_workflow_enforces_authorization_and_problem_details()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync(initializeSchema: false);
-        await using var factory = new CatalogApiFactory(database.ConnectionString);
-
-        await using (var scope = factory.Services.CreateAsyncScope())
-        {
-            await scope.ServiceProvider.GetRequiredService<CatalogDbContext>().Database.MigrateAsync();
-            await scope.ServiceProvider.GetRequiredService<InventoryDbContext>().Database.MigrateAsync();
-        }
+        var factory = await shared.ResetAndGetFactoryAsync();
 
         using var anonymous = factory.CreateClient();
         using var customer = CreateCustomerClient(factory, "customer-1");
@@ -199,14 +264,7 @@ public sealed class InventoryHttpTests
     [SqlServerFact]
     public async Task Soft_deleting_catalog_product_releases_active_reservation_and_preserves_audit_history()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync(initializeSchema: false);
-        await using var factory = new CatalogApiFactory(database.ConnectionString);
-
-        await using (var scope = factory.Services.CreateAsyncScope())
-        {
-            await scope.ServiceProvider.GetRequiredService<CatalogDbContext>().Database.MigrateAsync();
-            await scope.ServiceProvider.GetRequiredService<InventoryDbContext>().Database.MigrateAsync();
-        }
+        var factory = await shared.ResetAndGetFactoryAsync();
 
         using var admin = factory.CreateAdminClient();
         using var whResp = await admin.PostAsJsonAsync(WarehousesPath, new

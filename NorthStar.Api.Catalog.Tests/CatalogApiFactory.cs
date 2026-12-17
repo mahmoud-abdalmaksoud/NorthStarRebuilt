@@ -13,13 +13,18 @@ using NorthStar.Application.Auth.Abstractions;
 using NorthStar.Application.Auth.Staff;
 using NorthStar.Application.Common.Auditing;
 using NorthStar.Application.Common.Security;
+using NorthStar.Persistence.Catalog.Tests;
 using NorthStarRebuilt;
 
 namespace NorthStar.Api.Catalog.Tests;
 
 internal sealed class CatalogApiFactory(
     string connectionString = "Server=unused;Database=CatalogTransportTests;Integrated Security=True;TrustServerCertificate=True",
-    RecordingSender? sender = null, string environment = "Production", bool useRealAudit = false) : WebApplicationFactory<Program>
+    RecordingSender? sender = null,
+    string environment = "Production",
+    bool useRealAudit = false,
+    bool relaxRateLimiting = false,
+    int? defaultRequestTimeoutSeconds = null) : WebApplicationFactory<Program>
 {
     internal const string JwtIssuer = "NorthStar.Test.Api";
     internal const string JwtAudience = "NorthStar.Test.Client";
@@ -57,31 +62,53 @@ internal sealed class CatalogApiFactory(
 
     protected override IHost CreateHost(IHostBuilder builder)
     {
+        SqlServerTestDatabase.EnsureHeavyProcessSlot();
+
         // Host configuration is forwarded to CreateBuilder(args) before Program reads the connection.
-        builder.ConfigureHostConfiguration(configuration => configuration.AddInMemoryCollection(
-            new Dictionary<string, string?>
-            {
-                ["ConnectionStrings:Catalog"] = connectionString,
-                [HostDefaults.EnvironmentKey] = environment,
-                ["Payments:Provider"] = "Simulated",
-                ["DatabaseLogging:Enabled"] = "false",
-                ["LogRetention:Enabled"] = "false",
-                ["Audit:EnableRetentionWorker"] = "false",
-                ["Auth:EnforceLiveCustomerSuspension"] = "false",
-                ["Payments:EnableBackgroundWorkers"] = "false",
-                ["Orders:EnableBackgroundWorkers"] = "false",
-                ["Inventory:EnableBackgroundWorkers"] = "false",
-                ["RefreshTokens:EnableCleanupWorker"] = "false"
-            }));
+        var hostSettings = new Dictionary<string, string?>
+        {
+            ["ConnectionStrings:Catalog"] = connectionString,
+            ["ConnectionStrings:Redis"] = "",
+            ["Caching:Redis:Enabled"] = "false",
+            ["Elasticsearch:Enabled"] = "false",
+            ["Elasticsearch:AutoIndexOnStartup"] = "false",
+            [HostDefaults.EnvironmentKey] = environment,
+            ["Payments:Provider"] = "Simulated",
+            ["DatabaseLogging:Enabled"] = "false",
+            ["LogRetention:Enabled"] = "false",
+            ["Audit:EnableRetentionWorker"] = "false",
+            ["Auth:EnforceLiveCustomerSuspension"] = "false",
+            ["Payments:EnableBackgroundWorkers"] = "false",
+            ["Orders:EnableBackgroundWorkers"] = "false",
+            ["Inventory:EnableBackgroundWorkers"] = "false",
+            ["RefreshTokens:EnableCleanupWorker"] = "false"
+        };
+        if (defaultRequestTimeoutSeconds.HasValue)
+        {
+            hostSettings["Security:RequestLimits:DefaultRequestTimeoutSeconds"] = defaultRequestTimeoutSeconds.Value.ToString();
+        }
+        builder.ConfigureHostConfiguration(configuration => configuration.AddInMemoryCollection(hostSettings));
         return base.CreateHost(builder);
     }
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment(environment);
-        builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
-            new Dictionary<string, string?>
+        builder.ConfigureAppConfiguration((_, configuration) =>
+        {
+            var settings = new Dictionary<string, string?>
             {
+                ["ConnectionStrings:Redis"] = "",
+                ["Caching:Redis:Enabled"] = "false",
+                ["Elasticsearch:Enabled"] = "false",
+                ["Elasticsearch:AutoIndexOnStartup"] = "false",
+                ["Serilog:MinimumLevel:Default"] = "Warning",
+                ["Serilog:MinimumLevel:Override:NorthStar"] = "Warning",
+                ["Serilog:MinimumLevel:Override:NorthStar.Infrastructure.Caching"] = "Warning",
+                ["Serilog:MinimumLevel:Override:NorthStarRebuilt"] = "Warning",
+                ["Serilog:MinimumLevel:Override:Microsoft.Hosting.Lifetime"] = "Warning",
+                ["Serilog:MinimumLevel:Override:Microsoft.AspNetCore.ResponseCaching.ResponseCachingMiddleware"] = "Warning",
+                ["Serilog:MinimumLevel:Override:Microsoft.Extensions.Caching.Hybrid"] = "Warning",
                 ["Jwt:Issuer"] = JwtIssuer,
                 ["Jwt:Audience"] = JwtAudience,
                 ["Jwt:SecretKey"] = JwtSecretKey,
@@ -96,7 +123,19 @@ internal sealed class CatalogApiFactory(
                 ["Orders:EnableBackgroundWorkers"] = "false",
                 ["Inventory:EnableBackgroundWorkers"] = "false",
                 ["RefreshTokens:EnableCleanupWorker"] = "false"
-            }));
+            };
+            if (relaxRateLimiting)
+            {
+                settings["Security:RateLimiting:GlobalAuthenticatedPermitsPerMinute"] = "10000";
+                settings["Security:RateLimiting:GlobalAnonymousPermitsPerMinute"] = "10000";
+                settings["Security:RateLimiting:CredentialPermitsPerMinute"] = "10000";
+                settings["Security:RateLimiting:CheckoutPermitsPerMinute"] = "10000";
+                settings["Security:RateLimiting:CatalogSearchPermitsPerMinute"] = "10000";
+                settings["Security:RateLimiting:WebhookPermitsPerMinute"] = "10000";
+                settings["Security:RateLimiting:HealthProbePermitsPerMinute"] = "10000";
+            }
+            configuration.AddInMemoryCollection(settings);
+        });
         builder.ConfigureServices(services =>
         {
             services.RemoveAll<IStaffSessionValidator>();

@@ -11,7 +11,15 @@ using Xunit;
 
 namespace NorthStar.Integration.Cart.Tests;
 
-public sealed class CartHttpContractTests
+public sealed class CartHttpContractFixture : IAsyncLifetime
+{
+    internal CatalogApiFactory Factory { get; } = new(relaxRateLimiting: true);
+
+    public Task InitializeAsync() => Task.CompletedTask;
+    public Task DisposeAsync() => Factory.DisposeAsync().AsTask();
+}
+
+public sealed class CartHttpContractTests(CartHttpContractFixture fixture) : IClassFixture<CartHttpContractFixture>
 {
     [Theory]
     [InlineData("GET", "/api/cart")]
@@ -21,8 +29,7 @@ public sealed class CartHttpContractTests
     [InlineData("DELETE", "/api/cart/items")]
     public async Task Cart_endpoints_challenge_unauthenticated_requests(string method, string path)
     {
-        await using var factory = new CatalogApiFactory();
-        using var client = factory.CreateClient();
+        using var client = fixture.Factory.CreateClient();
         using var request = new HttpRequestMessage(new HttpMethod(method), path);
 
         using var response = await client.SendAsync(request);
@@ -34,8 +41,7 @@ public sealed class CartHttpContractTests
     [Fact]
     public async Task Authenticated_invalid_data_uses_shared_binding_and_validation_problem_details()
     {
-        await using var factory = new CatalogApiFactory();
-        using var client = CreateCustomerClient(factory, "cart-owner");
+        using var client = CreateCustomerClient(fixture.Factory, "cart-owner");
         using var invalid = await client.PostAsJsonAsync("/api/cart/items", new { productId = Guid.Empty, quantity = 1 });
         await AssertProblem(invalid, HttpStatusCode.BadRequest, "cart.validation", "productId");
 
