@@ -6,6 +6,7 @@
 # Enforce LF for Linux/CI scripts, Dockerfiles, and workflow definitions
 *.sh text eol=lf
 *.bash text eol=lf
+*.py text eol=lf
 Dockerfile text eol=lf
 Dockerfile.* text eol=lf
 *.yml text eol=lf

@@ -198,7 +198,7 @@ Checks performed:
 
 - **NuGet Supply Chain**: `NuGet.config` enforces `<packageSourceMapping>` (`nuget.org` only); `Directory.Build.props` enforces `NuGetAudit=true`, `NuGetAuditMode=all`, `NuGetAuditLevel=moderate`, `NU1903`/`NU1904` as errors, and `RestorePackagesWithLockFile=true`.
 - **Secret Scanning**: `gitleaks/gitleaks-action` runs with `fetch-depth: 0` on every push and PR. (Free for personal GitHub accounts; if migrated to an Organization later, configure `GITLEAKS_LICENSE` or invoke the open-source Gitleaks CLI binary directly.)
-- **IaC, Filesystem & SAST**: `.github/workflows/security.yml` runs Trivy (`config` + `fs`) and CodeQL (`csharp`). Note: CodeQL is free on public repositories; private repositories require GitHub Code Security licensing.
+- **IaC, Filesystem & SAST**: `.github/workflows/security.yml` runs Trivy (`config` + `fs`) and **Roslyn Security SAST (`.NET 10`)** (`-p:AnalysisModeSecurity=All`, SARIF 2.1 output aggregated and enforced by `scripts/ci/summarize-sarif.py`) on every push, PR, and weekly schedule — completely free and license-compliant for private repositories. **CodeQL SAST (C#)** automatically activates when the repository is `public` or when GitHub Code Security is enabled (`vars.ENABLE_CODEQL = 'true'`).
 - **Code Coverage**: `coverlet.collector@10.1.1` is injected centrally for all `IsTestProject == 'true'` projects via `Directory.Build.props`. Coverage excludes test assemblies (`[*.Tests]*`) and EF Core generated migrations (`**/Migrations/**/*.cs`). `coverage-report` aggregates Cobertura XML into HTML and GitHub Step Summary tables via `ReportGenerator`.
   - **Recommended Incremental Coverage Policy**: Establish the first full-run baseline from `coverage-report-<sha>` on `master`, then enforce **>= 70% line coverage on newly added/modified production code** in PR reviews before setting global thresholds.
 
@@ -214,6 +214,7 @@ Checks performed:
 | `coverage-report-<sha>` | `coverage-report` | 30 days | Aggregated HTML + Cobertura + Markdown coverage report |
 | `ef-migrations-<sha>` | `ef-migrations` | 30 days | 9 ordered idempotent SQL migration scripts + `checksums.sha256` |
 | `sbom-<sha>` | `docker` | 30 days | CycloneDX JSON SBOM for the validated container image |
+| `dotnet-security-sarif-<sha>` | `dotnet-security-analyzers` (`security.yml`) | 30 days | SARIF 2.1 security analyzer reports across all 40 production projects |
 
 ---
 
