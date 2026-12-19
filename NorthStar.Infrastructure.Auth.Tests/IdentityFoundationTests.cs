@@ -88,6 +88,8 @@ public sealed class IdentityFoundationTests(AuthUseCaseFixture shared)
             "--DatabaseLogging:Enabled", "false",
             "--Caching:Redis:Enabled", "false",
             "--Elasticsearch:Enabled", "false",
+            "--SemanticSearch:Enabled", "false",
+            "--SemanticSearch:EnableBackgroundEmbeddingWorker", "false",
             "--provision-auth-roles"
         ]);
 

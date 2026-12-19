@@ -35,6 +35,8 @@ public sealed class HealthEndpointTests(ReusableSqlDatabaseFixture dbFixture) : 
             "--DatabaseLogging:Enabled", "false",
             "--Caching:Redis:Enabled", "false",
             "--Elasticsearch:Enabled", "false",
+            "--SemanticSearch:Enabled", "false",
+            "--SemanticSearch:EnableBackgroundEmbeddingWorker", "false",
             "--initialize-catalog"
         ]);
 

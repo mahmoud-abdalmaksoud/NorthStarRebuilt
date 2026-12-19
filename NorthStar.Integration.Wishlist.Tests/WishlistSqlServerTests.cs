@@ -208,6 +208,8 @@ public sealed class WishlistSqlServerTests(WishlistSqlServerFixture shared) : IC
             "--DatabaseLogging:Enabled", "false",
             "--Caching:Redis:Enabled", "false",
             "--Elasticsearch:Enabled", "false",
+            "--SemanticSearch:Enabled", "false",
+            "--SemanticSearch:EnableBackgroundEmbeddingWorker", "false",
             "--initialize-wishlist"
         ]);
 

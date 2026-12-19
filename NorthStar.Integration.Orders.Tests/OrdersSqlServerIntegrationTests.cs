@@ -52,6 +52,8 @@ public sealed class OrdersSqlServerIntegrationTests(ReusableSqlDatabaseFixture d
             "--DatabaseLogging:Enabled", "false",
             "--Caching:Redis:Enabled", "false",
             "--Elasticsearch:Enabled", "false",
+            "--SemanticSearch:Enabled", "false",
+            "--SemanticSearch:EnableBackgroundEmbeddingWorker", "false",
             "--initialize-orders"
         ]);
 

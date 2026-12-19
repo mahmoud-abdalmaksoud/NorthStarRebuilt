@@ -22,7 +22,7 @@ public sealed class CatalogModelTests
     {
         using var context = CreateContext();
         var entities = context.Model.GetEntityTypes().ToArray();
-        Assert.Equal(7, entities.Count(entity => entity.FindPrimaryKey() is not null));
+        Assert.Equal(8, entities.Count(entity => entity.FindPrimaryKey() is not null));
         var readSources = entities.Where(entity => entity.FindPrimaryKey() is null).ToArray();
         Assert.Equal(new[] { "Brands", "Categories", "ProductImages", "ProductReviews", "ProductVariantImages", "ProductVariants", "Products" }.Order(),
             readSources.Select(entity => entity.GetViewName()).Order());
@@ -153,9 +153,10 @@ public sealed class CatalogModelTests
     {
         using var context = CreateContext();
         var script = context.Database.GenerateCreateScript();
-        Assert.Equal(7, System.Text.RegularExpressions.Regex.Matches(script, @"CREATE TABLE \[").Count);
+        Assert.Equal(8, System.Text.RegularExpressions.Regex.Matches(script, @"CREATE TABLE \[").Count);
         Assert.DoesNotContain("CREATE VIEW", script, StringComparison.OrdinalIgnoreCase);
         Assert.Contains("CREATE TABLE [ProductVariantImages]", script);
+        Assert.Contains("CREATE TABLE [CatalogSearchOutboxMessages]", script);
         Assert.Contains("[Id] uniqueidentifier NOT NULL", script);
         Assert.Contains("[DiscountPrice] decimal(18,2) NULL", script);
         Assert.Contains("[AverageRating] decimal(3,2) NOT NULL", script);

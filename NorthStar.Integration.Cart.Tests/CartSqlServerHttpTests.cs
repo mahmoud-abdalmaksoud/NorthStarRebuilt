@@ -36,6 +36,8 @@ public sealed class CartSqlServerHttpTests(ReusableSqlDatabaseFixture dbFixture)
             "--DatabaseLogging:Enabled", "false",
             "--Caching:Redis:Enabled", "false",
             "--Elasticsearch:Enabled", "false",
+            "--SemanticSearch:Enabled", "false",
+            "--SemanticSearch:EnableBackgroundEmbeddingWorker", "false",
             "--initialize-cart"
         ]);
 

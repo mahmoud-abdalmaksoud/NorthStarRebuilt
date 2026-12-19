@@ -103,6 +103,8 @@ public sealed class InventoryHttpTests(InventoryHttpFixture shared) : IClassFixt
             "--DatabaseLogging:Enabled", "false",
             "--Caching:Redis:Enabled", "false",
             "--Elasticsearch:Enabled", "false",
+            "--SemanticSearch:Enabled", "false",
+            "--SemanticSearch:EnableBackgroundEmbeddingWorker", "false",
             "--initialize-inventory"
         ]);
 

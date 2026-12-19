@@ -422,6 +422,8 @@ public sealed class SerilogSqlServerIntegrationTests(ReusableSqlDatabaseFixture 
                 ["Caching:Redis:Enabled"] = "false",
                 ["Elasticsearch:Enabled"] = "false",
                 ["Elasticsearch:AutoIndexOnStartup"] = "false",
+                ["SemanticSearch:Enabled"] = "false",
+                ["SemanticSearch:EnableBackgroundEmbeddingWorker"] = "false",
                 [HostDefaults.EnvironmentKey] = "Development"
             }));
             return base.CreateHost(builder);
@@ -436,6 +438,8 @@ public sealed class SerilogSqlServerIntegrationTests(ReusableSqlDatabaseFixture 
                 ["Caching:Redis:Enabled"] = "false",
                 ["Elasticsearch:Enabled"] = "false",
                 ["Elasticsearch:AutoIndexOnStartup"] = "false",
+                ["SemanticSearch:Enabled"] = "false",
+                ["SemanticSearch:EnableBackgroundEmbeddingWorker"] = "false",
                 ["Jwt:Issuer"] = "NorthStar.LogTest.Api",
                 ["Jwt:Audience"] = "NorthStar.LogTest.Client",
                 ["Jwt:SecretKey"] = _jwtSecret,

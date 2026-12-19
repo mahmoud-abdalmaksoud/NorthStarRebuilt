@@ -117,6 +117,8 @@ public sealed class PaymentsSqlServerIntegrationTests(PaymentsSqlServerFixture s
             "--DatabaseLogging:Enabled", "false",
             "--Caching:Redis:Enabled", "false",
             "--Elasticsearch:Enabled", "false",
+            "--SemanticSearch:Enabled", "false",
+            "--SemanticSearch:EnableBackgroundEmbeddingWorker", "false",
             "--initialize-payments"
         ]);
 
