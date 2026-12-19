@@ -37,7 +37,7 @@ public sealed class StaffAuthAndRbacIntegrationTests(AdminApiTestFactory factory
         Assert.Contains($"secret={secret}", uri, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [AdminSqlServerFact]
     public async Task Staff_enrollment_cookie_refresh_idle_expiry_recovery_code_and_logout_work_end_to_end()
     {
         await factory.ResetStateAsync();
@@ -135,7 +135,7 @@ public sealed class StaffAuthAndRbacIntegrationTests(AdminApiTestFactory factory
         Assert.Equal(HttpStatusCode.Unauthorized, afterLogoutRes.StatusCode);
     }
 
-    [Fact]
+    [AdminSqlServerFact]
     public async Task Customer_jwt_including_legacy_Admin_role_is_rejected_on_all_admin_endpoints()
     {
         await factory.ResetStateAsync();
@@ -167,7 +167,7 @@ public sealed class StaffAuthAndRbacIntegrationTests(AdminApiTestFactory factory
         }
     }
 
-    [Fact]
+    [AdminSqlServerFact]
     public async Task Role_matrix_fresh_mfa_step_up_and_last_super_admin_protection_are_enforced()
     {
         await factory.ResetStateAsync();
@@ -243,7 +243,7 @@ public sealed class StaffAuthAndRbacIntegrationTests(AdminApiTestFactory factory
         Assert.Contains("staff.invitation_created", csv, StringComparison.Ordinal);
     }
 
-    [Fact]
+    [AdminSqlServerFact]
     public async Task Customer_suspension_immediately_blocks_existing_customer_jwt_and_reactivation_allows_new_login()
     {
         await factory.ResetStateAsync();
@@ -302,7 +302,7 @@ public sealed class StaffAuthAndRbacIntegrationTests(AdminApiTestFactory factory
         Assert.Equal(HttpStatusCode.OK, loginAfterReactivate.StatusCode);
     }
 
-    [Fact]
+    [AdminSqlServerFact]
     public async Task AuditDbContext_blocks_direct_updates_or_deletes_and_retention_purges_only_expired_rows()
     {
         await factory.ResetStateAsync();

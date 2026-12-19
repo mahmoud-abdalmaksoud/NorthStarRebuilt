@@ -1,0 +1,489 @@
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+  merge_group:
+    branches: [master]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+  CI: "true"
+  SOLUTION: NorthStarRebuilt.slnx
+  MSSQL_CI_IMAGE: mcr.microsoft.com/mssql/server:2025-CU9-ubuntu-24.04
+
+jobs:
+  build:
+    name: Build & NuGet Audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup .NET SDK (from global.json)
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Cache NuGet packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('global.json', 'Directory.Build.props', 'NuGet.config', '**/packages.lock.json') }}
+          restore-keys: |
+            nuget-${{ runner.os }}-
+
+      - name: Restore dependencies (locked mode + NuGetAudit)
+        run: dotnet restore "${{ env.SOLUTION }}" --locked-mode
+
+      - name: Build solution (Release, deterministic)
+        run: dotnet build "${{ env.SOLUTION }}" -c Release --no-restore
+
+      - name: Report host project vulnerable NuGet packages (all 65 projects already audited in restore)
+        run: |
+          echo "### NuGet Vulnerability Audit (Host Closure)" >> "$GITHUB_STEP_SUMMARY"
+          echo '```text' >> "$GITHUB_STEP_SUMMARY"
+          dotnet list NorthStarRebuilt/NorthStarRebuilt.csproj package --vulnerable --include-transitive | tee -a "$GITHUB_STEP_SUMMARY"
+          echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+  secrets-scan:
+    name: Secret Scan (Gitleaks)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout full history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Scan repository for leaked secrets
+        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  fast-tests:
+    name: Fast Tests (Unit & Search Eval)
+    needs: [build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Restore NuGet cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('global.json', 'Directory.Build.props', 'NuGet.config', '**/packages.lock.json') }}
+          restore-keys: |
+            nuget-${{ runner.os }}-
+
+      - name: Restore & build (Release)
+        run: |
+          dotnet restore "${{ env.SOLUTION }}" --locked-mode
+          dotnet build "${{ env.SOLUTION }}" -c Release --no-restore
+
+      - name: Execute fast test suites with coverage
+        id: run_tests
+        run: bash scripts/ci/run-tests.sh fast TestResults/fast
+
+      - name: Publish test summary & guard against silent skips
+        if: always()
+        run: |
+          python3 scripts/ci/summarize-trx.py TestResults/fast \
+            --title "Fast Tests (Unit & Search Evaluation)" \
+            --fail-on-skipped \
+            --min-executed 200
+
+      - name: Upload fast test & coverage artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-fast-${{ github.sha }}
+          path: TestResults/fast
+          retention-days: 14
+
+  security-tests:
+    name: Application Security Tests
+    needs: [build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Restore NuGet cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('global.json', 'Directory.Build.props', 'NuGet.config', '**/packages.lock.json') }}
+          restore-keys: |
+            nuget-${{ runner.os }}-
+
+      - name: Restore & build security test project (Release)
+        run: |
+          dotnet restore NorthStar.Security.Tests/NorthStar.Security.Tests.csproj --locked-mode
+          dotnet build NorthStar.Security.Tests/NorthStar.Security.Tests.csproj -c Release --no-restore
+
+      - name: Execute application security regression tests
+        run: bash scripts/ci/run-tests.sh security TestResults/security
+
+      - name: Publish security test summary & guard against silent skips
+        if: always()
+        run: |
+          python3 scripts/ci/summarize-trx.py TestResults/security \
+            --title "Application Security Regression Tests" \
+            --fail-on-skipped \
+            --min-executed 20
+
+      - name: Upload security test & coverage artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-security-${{ github.sha }}
+          path: TestResults/security
+          retention-days: 14
+
+  integration-tests:
+    name: SQL Server & Redis Integration Tests
+    needs: [build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      sqlserver:
+        image: mcr.microsoft.com/mssql/server:2025-CU9-ubuntu-24.04
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_PID: "Developer"
+          # Ephemeral CI-only credential bound exclusively to the disposable runner container
+          MSSQL_SA_PASSWORD: "CiOnly_SqlTest_Pass!2026"
+        ports:
+          - 1433:1433
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -S localhost,1433 -U sa -P \"CiOnly_SqlTest_Pass!2026\" -C -Q 'SELECT 1' -b -o /dev/null"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 20
+          --health-start-period 20s
+    env:
+      NORTHSTAR_TEST_SQLSERVER: "Server=127.0.0.1,1433;Database=master;User Id=sa;Password=CiOnly_SqlTest_Pass!2026;Encrypt=True;TrustServerCertificate=True;Connect Timeout=60"
+      NORTHSTAR_REQUIRE_SQLSERVER: "true"
+      NORTHSTAR_TEST_MAX_SQL_PROCESSES: "2"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Verify Docker daemon availability for Testcontainers (Redis)
+        run: docker info --format '{{.ServerVersion}}'
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Restore NuGet cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('global.json', 'Directory.Build.props', 'NuGet.config', '**/packages.lock.json') }}
+          restore-keys: |
+            nuget-${{ runner.os }}-
+
+      - name: Restore & build solution (Release)
+        run: |
+          dotnet restore "${{ env.SOLUTION }}" --locked-mode
+          dotnet build "${{ env.SOLUTION }}" -c Release --no-restore
+
+      - name: Execute SQL Server & Testcontainers Redis integration suites
+        run: bash scripts/ci/run-tests.sh integration TestResults/integration
+
+      - name: Publish integration test summary & guard against silent skips
+        if: always()
+        run: |
+          python3 scripts/ci/summarize-trx.py TestResults/integration \
+            --title "SQL Server & Redis Integration Tests" \
+            --fail-on-skipped \
+            --min-executed 150
+
+      - name: Upload integration test & coverage artifacts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-integration-${{ github.sha }}
+          path: TestResults/integration
+          retention-days: 14
+
+  coverage-report:
+    name: Aggregated Coverage Report
+    needs: [fast-tests, security-tests, integration-tests]
+    if: always() && (needs.fast-tests.result == 'success' || needs.security-tests.result == 'success' || needs.integration-tests.result == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download test & coverage artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: test-results-*-${{ github.sha }}
+          path: TestResults
+
+      - name: Generate aggregated Cobertura, HTML, and Markdown coverage reports
+        uses: danielpalme/ReportGenerator-GitHub-Action@fd404d06b34ea07a99ad9bf691bfc0b2cb9fcdb4 # 5.6.3
+        with:
+          reports: "TestResults/**/coverage.cobertura.xml"
+          targetdir: "coverage-report"
+          reporttypes: "HtmlInline_AzurePipelines;Cobertura;MarkdownSummaryGithub"
+          assemblyfilters: "-*.Tests;-xunit*"
+          filefilters: "-**/Migrations/**"
+
+      - name: Append coverage summary to GitHub Step Summary
+        if: hashFiles('coverage-report/SummaryGithub.md') != ''
+        run: cat coverage-report/SummaryGithub.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload aggregated coverage report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-report-${{ github.sha }}
+          path: coverage-report
+          retention-days: 30
+
+  ef-migrations:
+    name: EF Core Migrations Gate (9 DbContexts)
+    needs: [build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    services:
+      sqlserver:
+        image: mcr.microsoft.com/mssql/server:2025-CU9-ubuntu-24.04
+        env:
+          ACCEPT_EULA: "Y"
+          MSSQL_PID: "Developer"
+          MSSQL_SA_PASSWORD: "CiOnly_Migration_Pass!2026"
+        ports:
+          - 1433:1433
+        options: >-
+          --health-cmd "/opt/mssql-tools18/bin/sqlcmd -S localhost,1433 -U sa -P \"CiOnly_Migration_Pass!2026\" -C -Q 'SELECT 1' -b -o /dev/null"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 20
+          --health-start-period 20s
+    env:
+      ConnectionStrings__Catalog: "Server=127.0.0.1,1433;Database=NorthStarMigrationsCi;User Id=sa;Password=CiOnly_Migration_Pass!2026;Encrypt=True;TrustServerCertificate=True;MultipleActiveResultSets=True;Connect Timeout=60"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Restore NuGet cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('global.json', 'Directory.Build.props', 'NuGet.config', '**/packages.lock.json') }}
+          restore-keys: |
+            nuget-${{ runner.os }}-
+
+      - name: Restore & build host project (Release)
+        run: |
+          dotnet restore NorthStarRebuilt/NorthStarRebuilt.csproj --locked-mode
+          dotnet build NorthStarRebuilt/NorthStarRebuilt.csproj -c Release --no-restore
+
+      - name: Validate model drift, apply all 9 migrations, and generate idempotent SQL scripts
+        run: bash scripts/ci/validate-ef-migrations.sh all "artifacts/ef-migrations/${GITHUB_SHA}"
+
+      - name: Upload deployment-ready EF migration SQL artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ef-migrations-${{ github.sha }}
+          path: artifacts/ef-migrations/${{ github.sha }}
+          retention-days: 30
+
+  docker:
+    name: Docker Build, Runtime Smoke, Trivy & SBOM
+    needs: [build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build application container image (no push)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ./Dockerfile
+          push: false
+          load: true
+          tags: northstar-api:${{ github.sha }}
+          build-args: |
+            SOURCE_COMMIT=${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Verify non-root user & container runtime liveness (/health/live)
+        run: |
+          set -euo pipefail
+          IMAGE="northstar-api:${GITHUB_SHA}"
+          CONTAINER_NAME="northstar-ci-smoke"
+
+          # Verify image is configured to run as non-root
+          RUN_UID="$(docker run --rm --entrypoint id "$IMAGE" -u)"
+          echo "Container runtime UID: ${RUN_UID}"
+          if [[ "${RUN_UID}" == "0" ]]; then
+            echo "ERROR: Container image must not run as root (UID 0)." >&2
+            exit 1
+          fi
+
+          # Start container with ephemeral CI-only settings and verify /health/live responds HTTP 200
+          docker run -d --name "$CONTAINER_NAME" \
+            -p 127.0.0.1:18080:8080 \
+            -e ASPNETCORE_ENVIRONMENT=Production \
+            -e AllowedHosts="*" \
+            -e ConnectionStrings__Catalog="Server=127.0.0.1,1433;Database=SmokeUnused;User Id=sa;Password=CiOnly_Smoke_Pass!2026;Encrypt=True;TrustServerCertificate=True" \
+            -e Jwt__SecretKey="Q2lPbmx5X1Ntb2tlVGVzdF9Kd3RTZWNyZXRLZXlfMzJCeXRlcw==" \
+            -e Security__Https__EnableHttpsRedirection=false \
+            -e Caching__Enabled=false \
+            -e Caching__Redis__Enabled=false \
+            -e Elasticsearch__Enabled=false \
+            -e SemanticSearch__Enabled=false \
+            -e DatabaseLogging__Enabled=false \
+            -e LogRetention__Enabled=false \
+            -e Audit__EnableRetentionWorker=false \
+            -e Inventory__EnableBackgroundWorkers=false \
+            -e Orders__EnableBackgroundWorkers=false \
+            -e Payments__EnableBackgroundWorkers=false \
+            -e RefreshTokens__EnableCleanupWorker=false \
+            "$IMAGE"
+
+          trap 'docker logs "$CONTAINER_NAME" || true; docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true' EXIT
+
+          for attempt in $(seq 1 20); do
+            if curl -sf http://127.0.0.1:18080/health/live > /dev/null; then
+              echo "Container /health/live returned HTTP 200 on attempt ${attempt}."
+              exit 0
+            fi
+            sleep 2
+          done
+
+          echo "ERROR: Container failed /health/live smoke check." >&2
+          exit 1
+
+      - name: Scan container image for HIGH/CRITICAL vulnerabilities (Trivy)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: northstar-api:${{ github.sha }}
+          format: table
+          exit-code: "1"
+          ignore-unfixed: false
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+
+      - name: Generate CycloneDX SBOM for validated image
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: northstar-api:${{ github.sha }}
+          format: cyclonedx-json
+          output-file: sbom-${{ github.sha }}.cdx.json
+          upload-artifact: false
+
+      - name: Upload SBOM artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-${{ github.sha }}
+          path: sbom-${{ github.sha }}.cdx.json
+          retention-days: 30
+
+  ci-gate:
+    name: CI Gate
+    needs:
+      - build
+      - secrets-scan
+      - fast-tests
+      - security-tests
+      - integration-tests
+      - ef-migrations
+      - docker
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      RES_BUILD: ${{ needs.build.result }}
+      RES_SECRETS: ${{ needs.secrets-scan.result }}
+      RES_FAST: ${{ needs.fast-tests.result }}
+      RES_SECURITY: ${{ needs.security-tests.result }}
+      RES_INTEGRATION: ${{ needs.integration-tests.result }}
+      RES_EF: ${{ needs.ef-migrations.result }}
+      RES_DOCKER: ${{ needs.docker.result }}
+    steps:
+      - name: Evaluate all mandatory CI gates
+        run: |
+          set -euo pipefail
+
+          {
+            echo "## CI Gate Summary (\`${GITHUB_SHA:0:7}\`)"
+            echo ""
+            echo "| Mandatory Check | Result |"
+            echo "| :--- | :--- |"
+            echo "| Build & NuGet Audit | \`${RES_BUILD}\` |"
+            echo "| Secret Scan (Gitleaks) | \`${RES_SECRETS}\` |"
+            echo "| Fast Tests (Unit & Search Eval) | \`${RES_FAST}\` |"
+            echo "| Application Security Tests | \`${RES_SECURITY}\` |"
+            echo "| SQL Server & Redis Integration Tests | \`${RES_INTEGRATION}\` |"
+            echo "| EF Core Migrations Gate (9 DbContexts) | \`${RES_EF}\` |"
+            echo "| Docker Build, Runtime Smoke, Trivy & SBOM | \`${RES_DOCKER}\` |"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+          failed=0
+          for pair in \
+            "build:${RES_BUILD}" \
+            "secrets-scan:${RES_SECRETS}" \
+            "fast-tests:${RES_FAST}" \
+            "security-tests:${RES_SECURITY}" \
+            "integration-tests:${RES_INTEGRATION}" \
+            "ef-migrations:${RES_EF}" \
+            "docker:${RES_DOCKER}"; do
+            job="${pair%%:*}"
+            res="${pair#*:}"
+            if [[ "$res" != "success" ]]; then
+              echo "ERROR: Mandatory job '${job}' did not succeed (result='${res}')." >&2
+              failed=1
+            fi
+          done
+
+          if [[ "$failed" -ne 0 ]]; then
+            echo "CI Gate FAILED. All mandatory checks must pass before merging into master." >&2
+            exit 1
+          fi
+
+          echo "CI Gate PASSED: all mandatory checks succeeded."

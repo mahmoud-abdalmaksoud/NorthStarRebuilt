@@ -42,6 +42,38 @@ public sealed class AdminApiTestCollection : ICollectionFixture<AdminApiTestFact
     public const string Name = "AdminApi";
 }
 
+public sealed class AdminSqlServerFactAttribute : FactAttribute
+{
+    private const string DefaultLocalDbProbe =
+        "Server=(localdb)\\TestDB;Database=master;Integrated Security=True;TrustServerCertificate=True;Connect Timeout=10";
+
+    private static readonly Lazy<bool> AdminLocalDbAvailable = new(() =>
+    {
+        if (!OperatingSystem.IsWindows())
+            return false;
+
+        try
+        {
+            using var connection = new SqlConnection(DefaultLocalDbProbe);
+            connection.Open();
+            return true;
+        }
+        catch (Exception exception) when (exception is SqlException or InvalidOperationException or PlatformNotSupportedException)
+        {
+            return false;
+        }
+    });
+
+    internal static string? SkipReason =>
+        SqlServerTestDatabase.IsRequiredInEnvironment
+        || !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("NORTHSTAR_TEST_SQLSERVER"))
+        || AdminLocalDbAvailable.Value
+            ? null
+            : "SQL Server integration test unavailable: (localdb)\\TestDB cannot be opened. Set NORTHSTAR_TEST_SQLSERVER to a test server connection.";
+
+    public AdminSqlServerFactAttribute() => Skip = SkipReason;
+}
+
 public sealed class AdminApiTestFactory : WebApplicationFactory<Program>, IAsyncLifetime
 {
     private const string DatabasePrefix = "NorthStarAdminTests_";
@@ -74,7 +106,10 @@ public sealed class AdminApiTestFactory : WebApplicationFactory<Program>, IAsync
         _connectionString = builder.ConnectionString;
     }
 
-    public Task InitializeAsync() => InitializeDatabaseAsync();
+    public Task InitializeAsync() =>
+        AdminSqlServerFactAttribute.SkipReason is not null
+            ? Task.CompletedTask
+            : InitializeDatabaseAsync();
 
     Task IAsyncLifetime.DisposeAsync() => DisposeAsync().AsTask();
 
@@ -180,6 +215,8 @@ public sealed class AdminApiTestFactory : WebApplicationFactory<Program>, IAsync
             ["Caching:Redis:Enabled"] = "false",
             ["Elasticsearch:Enabled"] = "false",
             ["Elasticsearch:AutoIndexOnStartup"] = "false",
+            ["SemanticSearch:Enabled"] = "false",
+            ["SemanticSearch:EnableBackgroundEmbeddingWorker"] = "false",
             ["DatabaseLogging:Enabled"] = "false",
             ["LogRetention:Enabled"] = "false",
             ["Audit:EnableRetentionWorker"] = "false",
@@ -201,6 +238,8 @@ public sealed class AdminApiTestFactory : WebApplicationFactory<Program>, IAsync
             ["Caching:Redis:Enabled"] = "false",
             ["Elasticsearch:Enabled"] = "false",
             ["Elasticsearch:AutoIndexOnStartup"] = "false",
+            ["SemanticSearch:Enabled"] = "false",
+            ["SemanticSearch:EnableBackgroundEmbeddingWorker"] = "false",
             ["Serilog:MinimumLevel:Default"] = "Warning",
             ["Serilog:MinimumLevel:Override:NorthStar"] = "Warning",
             ["Serilog:MinimumLevel:Override:NorthStar.Infrastructure.Caching"] = "Warning",

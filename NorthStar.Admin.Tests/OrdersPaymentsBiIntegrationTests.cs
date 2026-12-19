@@ -38,7 +38,7 @@ public sealed class OrdersPaymentsBiIntegrationTests(AdminApiTestFactory factory
         Converters = { new JsonStringEnumConverter() }
     };
 
-    [Fact]
+    [AdminSqlServerFact]
     public async Task OrdersAdmin_MultiWarehouseShipmentsNotesPrivacyAndPhysicalReturns_WorkEndToEnd()
     {
         await factory.ResetStateAsync();
@@ -269,7 +269,7 @@ public sealed class OrdersPaymentsBiIntegrationTests(AdminApiTestFactory factory
         Assert.Equal(HttpStatusCode.Conflict, overRetRes.StatusCode);
     }
 
-    [Fact]
+    [AdminSqlServerFact]
     public async Task DashboardBiReportsWishlistAndPaymentLedger_RoleScopedAndAccurate()
     {
         await factory.ResetStateAsync();
@@ -428,7 +428,7 @@ public sealed class OrdersPaymentsBiIntegrationTests(AdminApiTestFactory factory
         Assert.Equal(1, readiness.OpenPaymentExceptions);
     }
 
-    [Fact]
+    [AdminSqlServerFact]
     public async Task CashOnDelivery_EndToEnd_CheckoutFulfillmentCashCollectionSecurityAndCancellation_WorkCorrectly()
     {
         await factory.ResetStateAsync();

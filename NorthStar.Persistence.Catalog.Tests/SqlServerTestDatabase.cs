@@ -21,6 +21,9 @@ internal sealed class SqlServerTestDatabase : IAsyncDisposable
 
     private static readonly Lazy<bool> LocalDbAvailable = new(() =>
     {
+        if (!OperatingSystem.IsWindows())
+            return false;
+
         try
         {
             using var connection = new SqlConnection(LocalDbProbeConnection);
@@ -132,8 +135,11 @@ internal sealed class SqlServerTestDatabase : IAsyncDisposable
         _connectionString = settings.ConnectionString;
     }
 
+    internal static bool IsRequiredInEnvironment =>
+        string.Equals(Environment.GetEnvironmentVariable("NORTHSTAR_REQUIRE_SQLSERVER"), "true", StringComparison.OrdinalIgnoreCase);
+
     internal static string? SkipReason =>
-        !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("NORTHSTAR_TEST_SQLSERVER")) || LocalDbAvailable.Value
+        IsRequiredInEnvironment || !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("NORTHSTAR_TEST_SQLSERVER")) || LocalDbAvailable.Value
             ? null
             : "SQL Server integration test unavailable: LocalDB cannot be opened. Set NORTHSTAR_TEST_SQLSERVER to a test server connection.";
 

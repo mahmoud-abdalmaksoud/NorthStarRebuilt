@@ -10,6 +10,7 @@ namespace NorthStar.Integration.Payments.Tests;
 /// Distinct from Tier 1 unit tests and Tier 2 mocked-outbound SQL Server integration tests.
 /// Runs only when NORTHSTAR_STRIPE_TEST_API_KEY is supplied with a test key (rk_test_... or sk_test_...).
 /// </summary>
+[Trait("Category", "LiveIntegration")]
 public sealed class StripeTestModeSmokeTests
 {
     public sealed class StripeTestModeFactAttribute : FactAttribute

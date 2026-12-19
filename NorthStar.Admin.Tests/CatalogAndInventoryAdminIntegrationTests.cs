@@ -15,7 +15,7 @@ namespace NorthStar.Admin.Tests;
 [Collection(AdminApiTestCollection.Name)]
 public sealed class CatalogAndInventoryAdminIntegrationTests(AdminApiTestFactory factory)
 {
-    [Fact]
+    [AdminSqlServerFact]
     public async Task CategoryLifecycle_HierarchyVisibilityArchiveBlockersRestoreAndAudit_EnforcedEndToEnd()
     {
         await factory.ResetStateAsync();
@@ -136,7 +136,7 @@ public sealed class CatalogAndInventoryAdminIntegrationTests(AdminApiTestFactory
         Assert.Contains("catalog.category_restored", actions);
     }
 
-    [Fact]
+    [AdminSqlServerFact]
     public async Task Inventory_IdempotencyAlertsReconciliationAndReturnRestock_EnforcedEndToEnd()
     {
         await factory.ResetStateAsync();
