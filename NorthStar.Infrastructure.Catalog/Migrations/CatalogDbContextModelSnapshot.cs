@@ -201,6 +201,11 @@ namespace NorthStar.Infrastructure.Catalog.Migrations
                     b.HasIndex("SKU")
                         .IsUnique();
 
+                    b.HasIndex("IsFeatured", "CreatedAt", "Id")
+                        .IsDescending(false, true, false)
+                        .HasDatabaseName("IX_Products_IsFeatured_CreatedAt_Id_Active")
+                        .HasFilter("[IsDeleted] = 0 AND [IsActive] = 1");
+
                     b.ToTable("Products", null, t =>
                         {
                             t.HasCheckConstraint("CK_Products_AverageRating", "[AverageRating] >= 0 AND [AverageRating] <= 5");
@@ -245,6 +250,12 @@ namespace NorthStar.Infrastructure.Catalog.Migrations
                         .HasColumnType("nvarchar(max)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("ProductId", "IsMain", "SortOrder", "Id")
+                        .IsDescending(false, true, false, false)
+                        .HasDatabaseName("IX_ProductImages_ProductId_IsMain_SortOrder_Id");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("ProductId", "IsMain", "SortOrder", "Id"), new[] { "ImageUrl" });
 
                     b.ToTable("ProductImages", null, t =>
                         {
@@ -346,6 +357,10 @@ namespace NorthStar.Infrastructure.Catalog.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("ProductId")
+                        .HasDatabaseName("IX_ProductVariants_ProductId_InStock")
+                        .HasFilter("[IsActive] = 1 AND [StockQuantity] > 0");
+
                     b.HasIndex("VariantSKU")
                         .IsUnique();
 
@@ -355,6 +370,65 @@ namespace NorthStar.Infrastructure.Catalog.Migrations
 
                             t.HasCheckConstraint("CK_ProductVariants_StockQuantity", "[StockQuantity] >= 0");
                         });
+                });
+
+            modelBuilder.Entity("NorthStar.Persistence.Catalog.Outbox.CatalogSearchOutboxMessage", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("EventType")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<string>("ExpectedVersion")
+                        .HasMaxLength(64)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(64)");
+
+                    b.Property<string>("LastError")
+                        .HasMaxLength(2000)
+                        .HasColumnType("nvarchar(2000)");
+
+                    b.Property<int>("MaxRetries")
+                        .HasColumnType("int");
+
+                    b.Property<DateTime>("NextAttemptAt")
+                        .HasPrecision(7)
+                        .HasColumnType("datetime2(7)");
+
+                    b.Property<DateTime>("OccurredAt")
+                        .HasPrecision(7)
+                        .HasColumnType("datetime2(7)");
+
+                    b.Property<DateTime?>("ProcessedAt")
+                        .HasPrecision(7)
+                        .HasColumnType("datetime2(7)");
+
+                    b.Property<Guid>("ProductId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .IsUnicode(false)
+                        .HasColumnType("varchar(100)");
+
+                    b.Property<int>("RetryCount")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("NextAttemptAt", "OccurredAt")
+                        .HasDatabaseName("IX_CatalogSearchOutboxMessages_Pending")
+                        .HasFilter("[ProcessedAt] IS NULL");
+
+                    b.HasIndex("ProductId", "ProcessedAt")
+                        .HasDatabaseName("IX_CatalogSearchOutboxMessages_ProductId");
+
+                    b.ToTable("CatalogSearchOutboxMessages", (string)null);
                 });
 
             modelBuilder.Entity("NorthStar.Persistence.Catalog.ReadModel.BrandRow", b =>

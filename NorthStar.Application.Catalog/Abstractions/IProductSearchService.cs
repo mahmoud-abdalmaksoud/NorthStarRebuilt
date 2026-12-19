@@ -32,14 +32,17 @@ public sealed record ProductIndexDocument(
     string? MainImageUrl,
     bool IsInStock,
     IReadOnlyList<string> Sizes,
-    IReadOnlyList<string> Colors);
+    IReadOnlyList<string> Colors,
+    string? ParentCategoryName = null);
 
 public sealed record ProductReindexResult(
     string IndexName,
     string AliasName,
     int IndexedCount,
     int FailedCount,
-    long ElapsedMilliseconds);
+    long ElapsedMilliseconds,
+    int EmbeddedCount = 0,
+    int EmbeddingFailedCount = 0);
 
 public interface IProductSearchService
 {
@@ -85,5 +88,7 @@ public interface IProductSearchIndexer
 public interface IProductSearchSource
 {
     Task<IReadOnlyList<ProductIndexDocument>> GetAllActiveAsync(CancellationToken cancellationToken = default);
+    IAsyncEnumerable<IReadOnlyList<ProductIndexDocument>> StreamActiveBatchesAsync(int batchSize, CancellationToken cancellationToken = default);
     Task<ProductIndexDocument?> GetActiveByIdAsync(Guid productId, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<Guid>> GetActiveIdsByCategoryAsync(Guid categoryId, CancellationToken cancellationToken = default);
 }

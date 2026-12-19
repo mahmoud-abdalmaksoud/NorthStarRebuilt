@@ -49,7 +49,9 @@ public sealed class InfrastructureTests
         Assert.Equal(typeof(DependencyInjection).Assembly, database.GetService<IMigrationsAssembly>().Assembly);
         Assert.Collection(database.Database.GetMigrations(),
             migration => Assert.EndsWith("_InitialCatalog", migration, StringComparison.Ordinal),
-            migration => Assert.EndsWith("_ExtendCategoryLifecycle", migration, StringComparison.Ordinal));
+            migration => Assert.EndsWith("_ExtendCategoryLifecycle", migration, StringComparison.Ordinal),
+            migration => Assert.EndsWith("_OptimizeProductListingIndexes", migration, StringComparison.Ordinal),
+            migration => Assert.EndsWith("_AddCatalogSearchOutbox", migration, StringComparison.Ordinal));
         Assert.False(database.Database.HasPendingModelChanges());
     }
 

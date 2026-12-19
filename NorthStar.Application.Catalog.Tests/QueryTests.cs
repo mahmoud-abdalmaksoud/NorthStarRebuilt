@@ -49,4 +49,19 @@ public sealed class QueryTests
         Assert.Equal(ErrorKind.NotFound, Assert.Single(result.Errors).Kind);
         Assert.Equal(ProductReadScope.Browse, app.Reader.LastScope);
     }
+
+    [Theory]
+    [InlineData(-1, null)]
+    [InlineData(null, -5)]
+    [InlineData(500, 200)]
+    public async Task Invalid_price_filter_bounds_are_rejected_before_query_execution(int? minPrice, int? maxPrice)
+    {
+        using var app = new ApplicationHarness();
+        var search = new ProductSearch(
+            MinPrice: minPrice.HasValue ? (decimal)minPrice.Value : null,
+            MaxPrice: maxPrice.HasValue ? (decimal)maxPrice.Value : null);
+        var result = await app.Sender.Send(new BrowseProducts(search));
+        Assert.False(result.IsSuccess);
+        Assert.Equal(0, app.Reader.ListCalls);
+    }
 }

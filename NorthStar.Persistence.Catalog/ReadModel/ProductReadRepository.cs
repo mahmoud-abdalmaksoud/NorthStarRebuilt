@@ -26,6 +26,27 @@ internal sealed class ProductReadRepository(CatalogDbContext context) : IProduct
         if (search.BrandId.HasValue) query = query.Where(product => product.BrandId == search.BrandId);
         if (search.CategoryId.HasValue) query = query.Where(product => product.CategoryId == search.CategoryId);
         if (search.IsFeatured.HasValue) query = query.Where(product => product.IsFeatured == search.IsFeatured);
+        if (search.MinPrice.HasValue)
+        {
+            var minPrice = search.MinPrice.Value;
+            query = query.Where(product => (product.DiscountPrice ?? product.BasePrice) >= minPrice);
+        }
+        if (search.MaxPrice.HasValue)
+        {
+            var maxPrice = search.MaxPrice.Value;
+            query = query.Where(product => (product.DiscountPrice ?? product.BasePrice) <= maxPrice);
+        }
+        if (search.InStockOnly == true)
+        {
+            var activeVariants = context.VariantRows.IgnoreQueryFilters([CatalogQueryFilters.SoftDeletion]).AsNoTracking();
+            query = query.Where(product => activeVariants.Any(v => v.ProductId == product.Id && v.IsActive && v.StockQuantity > 0));
+        }
+        if (!string.IsNullOrWhiteSpace(search.Color))
+        {
+            var colorFilter = search.Color.Trim();
+            var activeVariants = context.VariantRows.IgnoreQueryFilters([CatalogQueryFilters.SoftDeletion]).AsNoTracking();
+            query = query.Where(product => activeVariants.Any(v => v.ProductId == product.Id && v.IsActive && v.Color == colorFilter));
+        }
         if (scope == ProductReadScope.Admin && isActive.HasValue) query = query.Where(product => product.IsActive == isActive);
 
         var count = await query.CountAsync(cancellationToken);
@@ -37,8 +58,9 @@ internal sealed class ProductReadRepository(CatalogDbContext context) : IProduct
             : query.OrderByDescending(ProductSearchRanking.BuildScore(searchTerm));
         var page = orderedQuery.ThenBy(product => product.Id)
             .Skip(checked((search.Page - 1) * search.PageSize)).Take(search.PageSize);
-        var images = Rows(context.ImageRows, scope).AsNoTracking();
-        var variants = Rows(context.VariantRows, scope).AsNoTracking();
+        // The parent page query already enforces product visibility/soft-deletion for the active scope.
+        var images = context.ImageRows.IgnoreQueryFilters([CatalogQueryFilters.SoftDeletion]).AsNoTracking();
+        var variants = context.VariantRows.IgnoreQueryFilters([CatalogQueryFilters.SoftDeletion]).AsNoTracking();
         var rows = await (
             from product in page
             join brand in context.BrandRows.AsNoTracking() on product.BrandId equals (Guid?)brand.Id into brands
@@ -189,18 +211,17 @@ internal sealed class ProductReadRepository(CatalogDbContext context) : IProduct
 
     private IQueryable<ProductRow> Products(ProductReadScope scope)
     {
-        var query = Rows(context.ProductRows, scope).AsNoTracking();
+        // Bypass SoftDeletion query filters so correlated child subqueries (Images/Variants)
+        // do not emit redundant EXISTS checks against Products; enforce product visibility explicitly here.
+        var query = context.ProductRows.IgnoreQueryFilters([CatalogQueryFilters.SoftDeletion]).AsNoTracking();
         return scope switch
         {
-            ProductReadScope.Browse => query.Where(row => row.IsActive),
-            ProductReadScope.Admin => query,
+            ProductReadScope.Browse => query.Where(row => !row.IsDeleted && row.IsActive),
+            ProductReadScope.Admin => query.Where(row => !row.IsDeleted),
             ProductReadScope.Deleted => query.Where(row => row.IsDeleted),
             _ => throw new ArgumentOutOfRangeException(nameof(scope))
         };
     }
-
-    private static IQueryable<T> Rows<T>(IQueryable<T> rows, ProductReadScope scope) where T : class =>
-        scope == ProductReadScope.Deleted ? rows.IgnoreQueryFilters([CatalogQueryFilters.SoftDeletion]) : rows;
 
     private static IOrderedQueryable<ProductRow> Sort(IQueryable<ProductRow> query, ProductSearch search) => (search.Sort, search.Descending) switch
     {

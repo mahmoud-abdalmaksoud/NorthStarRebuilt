@@ -38,6 +38,46 @@ public static class DependencyInjection
             .ValidateOnStart();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<ElasticsearchOptions>, ElasticsearchOptionsValidator>());
 
+        services.AddOptions<SemanticSearchOptions>()
+            .Bind(configuration.GetSection(SemanticSearchOptions.SectionName))
+            .PostConfigure(opts =>
+            {
+                // Safely map User Secrets / environment key SEMANTIC_SEARCH_API_KEY (and Google fallbacks)
+                // when SemanticSearch:ApiKey is not directly populated. Never log or expose the secret.
+                if (string.IsNullOrWhiteSpace(opts.ApiKey))
+                {
+                    opts.ApiKey = ResolveConfiguredApiKey(configuration);
+                }
+            })
+            .ValidateOnStart();
+        services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<SemanticSearchOptions>, SemanticSearchOptionsValidator>());
+
+        services.AddHttpClient(HttpEmbeddingProviderBase.HttpClientName);
+        services.TryAddSingleton<EmbeddingCircuitBreaker>();
+
+        var semanticBound = configuration.GetSection(SemanticSearchOptions.SectionName).Get<SemanticSearchOptions>() ?? new SemanticSearchOptions();
+        if (semanticBound.Enabled)
+        {
+            if (SemanticEmbeddingProviders.IsGoogle(semanticBound.Provider))
+            {
+                services.TryAddSingleton<IEmbeddingProvider, GoogleGeminiEmbeddingProvider>();
+            }
+            else if (string.Equals(semanticBound.Provider, SemanticEmbeddingProviders.Ollama, StringComparison.OrdinalIgnoreCase))
+            {
+                services.TryAddSingleton<IEmbeddingProvider, OllamaEmbeddingProvider>();
+            }
+            else
+            {
+                services.TryAddSingleton<IEmbeddingProvider, OpenAiCompatibleEmbeddingProvider>();
+            }
+        }
+        else
+        {
+            services.TryAddSingleton<IEmbeddingProvider>(NullEmbeddingProvider.Instance);
+        }
+
+        services.TryAddSingleton<CachedQueryEmbeddingService>();
+
         var bound = configuration.GetSection(ElasticsearchOptions.SectionName).Get<ElasticsearchOptions>() ?? new ElasticsearchOptions();
         if (bound.Enabled)
         {
@@ -56,16 +96,49 @@ public static class DependencyInjection
                 return new ElasticsearchClient(settings);
             });
 
+            services.AddSingleton<ProductEmbeddingDiagnostics>();
+            services.AddSingleton<ProductEmbeddingQueue>();
+            services.AddSingleton<IProductEmbeddingQueue>(sp => sp.GetRequiredService<ProductEmbeddingQueue>());
+            services.AddScoped<ProductEmbeddingBackfillProcessor>();
+
             services.AddSingleton<IProductSearchService, ElasticsearchProductSearchService>();
             services.AddScoped<IProductSearchIndexer, ElasticsearchProductIndexer>();
             services.Replace(ServiceDescriptor.Scoped<IProductSearchSynchronizer, ElasticsearchProductSynchronizer>());
             services.AddHostedService<ElasticsearchStartupHostedService>();
+
+            if (semanticBound.Enabled && semanticBound.EnableBackgroundEmbeddingWorker)
+            {
+                services.AddHostedService<ProductEmbeddingBackgroundService>();
+            }
+        }
+        else
+        {
+            services.TryAddSingleton<IProductEmbeddingQueue>(NullProductEmbeddingQueue.Instance);
         }
 
+        string[] healthTags = bound.Enabled ? ["ready", "search"] : ["search"];
         services.AddHealthChecks().AddCheck<ElasticsearchHealthCheck>(
             ElasticsearchHealthCheckName,
             failureStatus: AppHealthStatus.Degraded,
-            tags: ["ready", "search"],
+            tags: healthTags,
             timeout: TimeSpan.FromSeconds(5));
+    }
+
+    private static string? ResolveConfiguredApiKey(IConfiguration configuration)
+    {
+        string?[] candidates =
+        [
+            configuration["SEMANTIC_SEARCH_API_KEY"],
+            configuration["GOOGLE_API_KEY"],
+            configuration["GEMINI_API_KEY"]
+        ];
+
+        foreach (var candidate in candidates)
+        {
+            if (!string.IsNullOrWhiteSpace(candidate))
+                return candidate.Trim();
+        }
+
+        return null;
     }
 }

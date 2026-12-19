@@ -27,6 +27,9 @@ public sealed class ProductVariantConfiguration : IEntityTypeConfiguration<Produ
         builder.Property(variant => variant.StockQuantity).HasConversion(stock => stock.Value, value => ProductVariantStockQuantity.From(value)).IsRequired();
         builder.Property(variant => variant.PriceOverride).HasConversion(CatalogConverters.Price).HasPrecision(18, 2).IsRequired(false);
         builder.Property(variant => variant.IsActive).IsRequired();
+        builder.HasIndex(variant => variant.ProductId)
+            .HasDatabaseName("IX_ProductVariants_ProductId_InStock")
+            .HasFilter("[IsActive] = 1 AND [StockQuantity] > 0");
 
         builder.HasMany(variant => variant.VariantImages).WithMany()
             .UsingEntity<Dictionary<string, object>>(

@@ -5,7 +5,8 @@ public enum ProductReadScope { Browse, Admin, Deleted }
 
 public sealed record ProductSearch(int Page = 1, int PageSize = 20, string? Search = null,
     Guid? BrandId = null, Guid? CategoryId = null, bool? IsFeatured = null,
-    ProductSort Sort = ProductSort.CreatedAt, bool Descending = true);
+    ProductSort Sort = ProductSort.CreatedAt, bool Descending = true,
+    decimal? MinPrice = null, decimal? MaxPrice = null, bool? InStockOnly = null, string? Color = null);
 
 public sealed record PagedResult<T>(IReadOnlyList<T> Items, int Page, int PageSize, int TotalCount);
 

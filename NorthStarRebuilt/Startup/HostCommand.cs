@@ -117,7 +117,7 @@ internal sealed class HostCommand
             ?? throw new InvalidOperationException("Elasticsearch product search is disabled. Enable Elasticsearch:Enabled to reindex.");
         var result = await indexer.ReindexAllAsync(app.Lifetime.ApplicationStopping);
         Console.WriteLine(
-            $"Elasticsearch reindex complete. Index={result.IndexName}, Alias={result.AliasName}, Indexed={result.IndexedCount}, Failed={result.FailedCount}, ElapsedMs={result.ElapsedMilliseconds}");
+            $"Elasticsearch reindex complete. Index={result.IndexName}, Alias={result.AliasName}, Indexed={result.IndexedCount}, Failed={result.FailedCount}, Embedded={result.EmbeddedCount}, EmbeddingFailed={result.EmbeddingFailedCount}, ElapsedMs={result.ElapsedMilliseconds}");
     }
 
     private static async Task MigrateDevelopmentDatabaseAsync<TDbContext>(
