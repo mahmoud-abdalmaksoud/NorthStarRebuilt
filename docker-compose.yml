@@ -1,15 +1,72 @@
 # NorthStarRebuilt Local Development Infrastructure
 #
+# Full containerized stack (SQL Server + Redis + Elasticsearch + Kibana + API):
+#   docker compose up -d --build
+#
+# Infrastructure only (when running API locally via dotnet run):
+#   docker compose up -d sqlserver sqlserver-init redis elasticsearch kibana
+#
 # Quick start (Redis only for local API runs on localhost:6379):
 #   docker compose up -d redis
-#
-# Quick start (Elasticsearch + Kibana for local search development):
-#   docker compose up -d elasticsearch kibana
-#
-# Full containerized stack (API connects over internal Docker network):
-#   docker compose --profile full up --build
 
 services:
+  sqlserver:
+    image: mcr.microsoft.com/mssql/server:${MSSQL_IMAGE_TAG:-2025-latest}
+    container_name: northstar-sqlserver
+    restart: unless-stopped
+    environment:
+      ACCEPT_EULA: "Y"
+      MSSQL_PID: "Developer"
+      MSSQL_SA_PASSWORD: ${MSSQL_SA_PASSWORD:?MSSQL_SA_PASSWORD must be set in .env}
+    # Bind strictly to loopback on configurable host port (default 14330) to avoid local SQL Server conflicts.
+    ports:
+      - "127.0.0.1:${MSSQL_HOST_PORT:-14330}:1433"
+    volumes:
+      - northstar-sqlserver-data:/var/opt/mssql
+      - ./docker/sqlserver/backups:/var/opt/mssql/backup
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "SQLCMDPASSWORD=\"$$MSSQL_SA_PASSWORD\" /opt/mssql-tools18/bin/sqlcmd -S localhost,1433 -U sa -C -Q \"SELECT 1\" -b -o /dev/null"
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 15
+      start_period: 25s
+    networks:
+      - northstar-net
+
+  sqlserver-init:
+    image: mcr.microsoft.com/mssql/server:${MSSQL_IMAGE_TAG:-2025-latest}
+    container_name: northstar-sqlserver-init
+    restart: "no"
+    depends_on:
+      sqlserver:
+        condition: service_healthy
+    environment:
+      SQLCMDPASSWORD: ${MSSQL_SA_PASSWORD:?MSSQL_SA_PASSWORD must be set in .env}
+      DB_NAME: ${MSSQL_DB_NAME:-Catalog}
+      APP_USER: ${MSSQL_APP_USER:?MSSQL_APP_USER must be set in .env}
+      APP_PASSWORD: ${MSSQL_APP_PASSWORD:?MSSQL_APP_PASSWORD must be set in .env}
+    volumes:
+      - ./docker/sqlserver/init-catalog.sql:/scripts/init-catalog.sql:ro
+    entrypoint:
+      - /bin/bash
+      - -c
+      - |
+        set -euo pipefail
+        echo "Initializing SQL Server database and application login..."
+        /opt/mssql-tools18/bin/sqlcmd \
+          -S sqlserver,1433 \
+          -U sa \
+          -C \
+          -b \
+          -i /scripts/init-catalog.sql
+        echo "SQL Server initialization completed."
+    networks:
+      - northstar-net
+
   redis:
     image: redis:8-alpine
     container_name: northstar-redis
@@ -138,21 +195,27 @@ services:
     networks:
       - northstar-net
 
-  # Optional containerized API profile demonstrating container-to-container DNS (redis:6379, elasticsearch:9200).
-  # Provide ConnectionStrings__Catalog, Jwt__SecretKey, and any production credentials via environment
-  # variables or an untracked .env file; never commit credentials into this file.
+  # Containerized ASP.NET Core API communicating over internal Docker DNS
+  # (sqlserver:1433, redis:6379, elasticsearch:9200).
+  # Credentials are loaded from .env; never commit secrets into this file.
   api:
-    image: mcr.microsoft.com/dotnet/sdk:10.0
-    profiles: ["full"]
-    working_dir: /src/NorthStarRebuilt
-    command: ["dotnet", "run", "--no-launch-profile", "--urls", "http://0.0.0.0:8080"]
-    volumes:
-      - .:/src
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: northstar-api
+    restart: unless-stopped
     ports:
       - "127.0.0.1:8080:8080"
     environment:
       ASPNETCORE_ENVIRONMENT: Development
+      AllowedHosts: "localhost;127.0.0.1;[::1];api"
+      ConnectionStrings__Catalog: "Server=sqlserver,1433;Database=${MSSQL_DB_NAME:-Catalog};User Id=${MSSQL_APP_USER:?MSSQL_APP_USER must be set in .env};Password=${MSSQL_APP_PASSWORD:?MSSQL_APP_PASSWORD must be set in .env};Encrypt=True;TrustServerCertificate=True;MultipleActiveResultSets=True"
       ConnectionStrings__Redis: "redis:6379,abortConnect=false"
+      Jwt__SecretKey: ${JWT_SECRET_KEY:?JWT_SECRET_KEY must be set in .env}
+      Payments__Provider: ${PAYMENTS_PROVIDER:-Simulated}
+      Payments__Stripe__ApiKey: ${PAYMENTS_STRIPE_API_KEY:-}
+      Payments__Stripe__WebhookSecret: ${PAYMENTS_STRIPE_WEBHOOK_SECRET:-}
+      Orders__Payment__WebhookSecret: ${ORDERS_PAYMENT_WEBHOOK_SECRET:-}
       Caching__Enabled: "true"
       Caching__Redis__Enabled: "true"
       Caching__Redis__InstanceName: "northstar:"
@@ -160,18 +223,51 @@ services:
       Elasticsearch__Url: "http://elasticsearch:9200"
       Elasticsearch__Username: "elastic"
       Elasticsearch__Password: ${ELASTIC_PASSWORD:-}
+      SemanticSearch__Enabled: ${SEMANTIC_SEARCH_ENABLED:-false}
+      SemanticSearch__Provider: ${SEMANTIC_SEARCH_PROVIDER:-Google}
+      SemanticSearch__BaseUrl: ${SEMANTIC_SEARCH_BASE_URL:-https://generativelanguage.googleapis.com/v1beta}
+      SemanticSearch__Model: ${SEMANTIC_SEARCH_MODEL:-gemini-embedding-2}
+      SemanticSearch__Dimensions: ${SEMANTIC_SEARCH_DIMENSIONS:-768}
+      SemanticSearch__ApiKey: ${SEMANTIC_SEARCH_API_KEY:-}
     depends_on:
+      sqlserver:
+        condition: service_healthy
+      sqlserver-init:
+        condition: service_completed_successfully
       redis:
         condition: service_healthy
       elasticsearch:
         condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8080/health/ready > /dev/null"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    networks:
+      - northstar-net
+
+  # Optional local multilingual embedding service (BAAI/bge-m3 via Ollama).
+  # Start with: docker compose --profile semantic up -d
+  # Then pull model once: docker exec northstar-ollama ollama pull bge-m3
+  ollama:
+    image: ollama/ollama:latest
+    container_name: northstar-ollama
+    profiles: ["semantic"]
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:11434:11434"
+    volumes:
+      - northstar-ollama-data:/root/.ollama
     networks:
       - northstar-net
 
 volumes:
+  northstar-sqlserver-data:
   northstar-redis-data:
   northstar-es-data:
   northstar-kibana-data:
+  northstar-ollama-data:
 
 networks:
   northstar-net:
