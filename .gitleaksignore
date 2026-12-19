@@ -1,0 +1,5 @@
+# Narrowly scoped Gitleaks allowlist for verified non-secret synthetic CI placeholder.
+# Commit 0fedf91 contained the Base64-encoded literal "CiOnly_SmokeTest_JwtSecretKey_32Bytes"
+# in the ephemeral Docker /health/live smoke step. Replaced with runtime `openssl rand -base64 32`.
+# Not a real credential; no rotation required.
+0fedf91ab2b1c6c5cccd9ad6cbdf484e5a0d54db:.github/workflows/ci.yml:generic-api-key:374

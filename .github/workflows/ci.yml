@@ -373,13 +373,14 @@ jobs:
             exit 1
           fi
 
-          # Start container with ephemeral CI-only settings and verify /health/live responds HTTP 200
+          # Start container with ephemeral runtime-generated CI-only settings and verify /health/live responds HTTP 200
+          SMOKE_JWT_KEY="$(openssl rand -base64 32)"
           docker run -d --name "$CONTAINER_NAME" \
             -p 127.0.0.1:18080:8080 \
             -e ASPNETCORE_ENVIRONMENT=Production \
             -e AllowedHosts="*" \
             -e ConnectionStrings__Catalog="Server=127.0.0.1,1433;Database=SmokeUnused;User Id=sa;Password=CiOnly_Smoke_Pass!2026;Encrypt=True;TrustServerCertificate=True" \
-            -e Jwt__SecretKey="Q2lPbmx5X1Ntb2tlVGVzdF9Kd3RTZWNyZXRLZXlfMzJCeXRlcw==" \
+            -e Jwt__SecretKey="${SMOKE_JWT_KEY}" \
             -e Security__Https__EnableHttpsRedirection=false \
             -e Caching__Enabled=false \
             -e Caching__Redis__Enabled=false \
