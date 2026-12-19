@@ -15,7 +15,77 @@ using Xunit;
 
 namespace NorthStar.Infrastructure.Auth.Tests;
 
-public sealed class AuthUseCaseTests
+[CollectionDefinition(Name)]
+public sealed class AuthSqlCollection : ICollectionFixture<AuthUseCaseFixture>
+{
+    public const string Name = "AuthSql";
+}
+
+public sealed class AuthUseCaseFixture : IAsyncLifetime
+{
+    private SqlServerTestDatabase? _database;
+    private bool _schemaMigrated;
+
+    internal SqlServerTestDatabase Database =>
+        _database ?? throw new InvalidOperationException("SQL Server test database is not initialized.");
+
+    public async Task InitializeAsync()
+    {
+        if (SqlServerTestDatabase.SkipReason is not null)
+            return;
+
+        _database = await SqlServerTestDatabase.CreateAsync(initializeSchema: false);
+        await EnsureAuthMigratedAsync();
+    }
+
+    internal async Task EnsureAuthMigratedAsync()
+    {
+        if (_schemaMigrated)
+            return;
+
+        await using var provider = AuthUseCaseTests.CreateProviderInternal(Database.ConnectionString);
+        await using var scope = provider.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<AuthDbContext>().Database.MigrateAsync();
+        await scope.ServiceProvider.GetRequiredService<AuthProvisioning>().ProvisionRolesAsync(CancellationToken.None);
+        _schemaMigrated = true;
+    }
+
+    internal async Task<SqlServerTestDatabase> ResetAsync(ServiceProvider provider, bool provisionAdmin = false, string adminPassword = "")
+    {
+        await EnsureAuthMigratedAsync();
+        await Database.ResetDataAsync("auth.AspNetRoles");
+        if (provisionAdmin)
+        {
+            await using var scope = provider.CreateAsyncScope();
+            await scope.ServiceProvider.GetRequiredService<AuthProvisioning>()
+                .ProvisionAdminAsync("admin@example.test", adminPassword, CancellationToken.None);
+        }
+        return Database;
+    }
+
+    internal async Task<SqlServerTestDatabase> ResetAllDataAsync()
+    {
+        await EnsureAuthMigratedAsync();
+        await Database.ResetDataAsync();
+        return Database;
+    }
+
+    internal async Task<SqlServerTestDatabase> ResetToEmptySchemaAsync()
+    {
+        await Database.ResetSchemaAsync();
+        _schemaMigrated = false;
+        return Database;
+    }
+
+    public async Task DisposeAsync()
+    {
+        if (_database is not null)
+            await _database.DisposeAsync();
+    }
+}
+
+[Collection(AuthSqlCollection.Name)]
+public sealed class AuthUseCaseTests(AuthUseCaseFixture shared)
 {
     private const string Email = "customer@example.test";
     private const string Password = "Strong-test-password-123!";
@@ -39,9 +109,8 @@ public sealed class AuthUseCaseTests
     [SqlServerFact]
     public async Task Registration_is_customer_only_and_login_issues_usable_tokens_and_enforces_lockout()
     {
-        await using var fixture = await SqlServerTestDatabase.CreateAsync(initializeSchema: false);
-        await using var provider = CreateProvider(fixture.ConnectionString);
-        await InitializeAsync(provider);
+        await using var provider = CreateProvider(shared.Database.ConnectionString);
+        await shared.ResetAsync(provider);
 
         Assert.Equal(AuthErrors.InvalidPassword,
             Failure(await SendAsync(provider, new RegisterUserCommand(Email, "weak-password"))));
@@ -74,9 +143,8 @@ public sealed class AuthUseCaseTests
     [SqlServerFact]
     public async Task User_lookup_enforces_ownership_and_role_assignment_requires_a_current_admin()
     {
-        await using var fixture = await SqlServerTestDatabase.CreateAsync(initializeSchema: false);
-        await using var provider = CreateProvider(fixture.ConnectionString);
-        await InitializeAsync(provider, provisionAdmin: true);
+        await using var provider = CreateProvider(shared.Database.ConnectionString);
+        await shared.ResetAsync(provider, provisionAdmin: true, adminPassword: Password);
         var owner = Success(await SendAsync(provider, new RegisterUserCommand(Email, Password)));
         var other = Success(await SendAsync(provider, new RegisterUserCommand("another@example.test", Password)));
         var priorSession = Success(await SendAsync(provider, new LoginCommand(Email, Password)));
@@ -107,10 +175,9 @@ public sealed class AuthUseCaseTests
     [SqlServerFact]
     public async Task Password_change_and_reset_invalidate_sessions_and_reset_codes_are_single_use()
     {
-        await using var fixture = await SqlServerTestDatabase.CreateAsync(initializeSchema: false);
         var sender = new RecordingResetEmailSender();
-        await using var provider = CreateProvider(fixture.ConnectionString, sender);
-        await InitializeAsync(provider);
+        await using var provider = CreateProvider(shared.Database.ConnectionString, sender);
+        await shared.ResetAsync(provider);
         var user = Success(await SendAsync(provider, new RegisterUserCommand(Email, Password)));
         var beforeChange = Success(await SendAsync(provider, new LoginCommand(Email, Password)));
 
@@ -136,6 +203,8 @@ public sealed class AuthUseCaseTests
         Assert.Equal(AuthErrors.InvalidCredentials, Failure(await SendAsync(provider, new LoginCommand(Email, ChangedPassword))));
         Assert.True((await SendAsync(provider, new LoginCommand(Email, ResetPassword))).IsSuccess);
     }
+
+    internal static ServiceProvider CreateProviderInternal(string connectionString) => CreateProvider(connectionString);
 
     private static async Task InitializeAsync(ServiceProvider provider, bool provisionAdmin = false)
     {

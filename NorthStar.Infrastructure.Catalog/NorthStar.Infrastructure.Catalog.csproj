@@ -13,4 +13,7 @@
     </PackageReference>
     <ProjectReference Include="../NorthStar.Persistence.Catalog/NorthStar.Persistence.Catalog.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="NorthStar.Infrastructure.Catalog.Tests" />
+  </ItemGroup>
 </Project>

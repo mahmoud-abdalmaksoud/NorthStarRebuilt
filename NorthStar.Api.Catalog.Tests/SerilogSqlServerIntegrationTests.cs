@@ -32,12 +32,12 @@ using Xunit;
 
 namespace NorthStar.Api.Catalog.Tests;
 
-public sealed class SerilogSqlServerIntegrationTests
+public sealed class SerilogSqlServerIntegrationTests(ReusableSqlDatabaseFixture dbFixture) : IClassFixture<ReusableSqlDatabaseFixture>
 {
     [SqlServerFact]
     public async Task Logging_migration_creates_table_and_indexes_alongside_catalog_without_affecting_existing_data()
     {
-        await using var fixture = await SqlServerTestDatabase.CreateAsync(initializeSchema: false);
+        var fixture = await dbFixture.GetCleanEmptyDatabaseAsync();
 
         // Migrate CatalogDbContext first and seed an existing product row.
         await using (var catalogDb = new CatalogDbContext(
@@ -135,7 +135,7 @@ public sealed class SerilogSqlServerIntegrationTests
     [SqlServerFact]
     public async Task All_log_levels_structured_properties_exceptions_masking_and_shutdown_flush_persist_to_main_database()
     {
-        await using var fixture = await SqlServerTestDatabase.CreateAsync(initializeSchema: false);
+        var fixture = await dbFixture.GetCleanEmptyDatabaseAsync();
         await using (var loggingDb = CreateLoggingDbContext(fixture.ConnectionString))
         {
             await loggingDb.Database.MigrateAsync();
@@ -295,7 +295,7 @@ public sealed class SerilogSqlServerIntegrationTests
     [SqlServerFact]
     public async Task Log_retention_deletes_only_expired_logs_in_controlled_batches_and_preserves_recent_logs()
     {
-        await using var fixture = await SqlServerTestDatabase.CreateAsync(initializeSchema: false);
+        var fixture = await dbFixture.GetCleanEmptyDatabaseAsync();
         await using (var loggingDb = CreateLoggingDbContext(fixture.ConnectionString))
         {
             await loggingDb.Database.MigrateAsync();
@@ -418,6 +418,12 @@ public sealed class SerilogSqlServerIntegrationTests
             builder.ConfigureHostConfiguration(config => config.AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["ConnectionStrings:Catalog"] = connectionString,
+                ["ConnectionStrings:Redis"] = "",
+                ["Caching:Redis:Enabled"] = "false",
+                ["Elasticsearch:Enabled"] = "false",
+                ["Elasticsearch:AutoIndexOnStartup"] = "false",
+                ["SemanticSearch:Enabled"] = "false",
+                ["SemanticSearch:EnableBackgroundEmbeddingWorker"] = "false",
                 [HostDefaults.EnvironmentKey] = "Development"
             }));
             return base.CreateHost(builder);
@@ -428,6 +434,12 @@ public sealed class SerilogSqlServerIntegrationTests
             builder.UseEnvironment("Development");
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
             {
+                ["ConnectionStrings:Redis"] = "",
+                ["Caching:Redis:Enabled"] = "false",
+                ["Elasticsearch:Enabled"] = "false",
+                ["Elasticsearch:AutoIndexOnStartup"] = "false",
+                ["SemanticSearch:Enabled"] = "false",
+                ["SemanticSearch:EnableBackgroundEmbeddingWorker"] = "false",
                 ["Jwt:Issuer"] = "NorthStar.LogTest.Api",
                 ["Jwt:Audience"] = "NorthStar.LogTest.Client",
                 ["Jwt:SecretKey"] = _jwtSecret,

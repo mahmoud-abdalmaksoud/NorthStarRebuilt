@@ -11,6 +11,9 @@ namespace NorthStar.Infrastructure.Catalog.Search;
 
 internal sealed class ElasticsearchHealthCheck(
     IOptions<ElasticsearchOptions> options,
+    IOptions<SemanticSearchOptions>? semanticOptions = null,
+    EmbeddingCircuitBreaker? circuitBreaker = null,
+    ProductEmbeddingDiagnostics? embeddingDiagnostics = null,
     ElasticsearchClient? client = null) : IHealthCheck
 {
     public async Task<HealthCheckResult> CheckHealthAsync(
@@ -30,12 +33,20 @@ internal sealed class ElasticsearchHealthCheck(
                     $"Elasticsearch health check failed (HTTP {health.ApiCallDetails.HttpStatusCode}).");
             }
 
+            var semantic = semanticOptions?.Value;
             var data = new Dictionary<string, object>
             {
                 ["cluster"] = health.ClusterName ?? string.Empty,
                 ["status"] = health.Status.ToString(),
                 ["nodes"] = health.NumberOfNodes,
-                ["alias"] = cfg.IndexAlias
+                ["alias"] = cfg.IndexAlias,
+                ["semanticEnabled"] = semantic?.Enabled ?? false,
+                ["embeddingProvider"] = semantic?.Enabled == true ? semantic.Provider : "disabled",
+                ["embeddingModel"] = semantic?.Enabled == true ? semantic.ModelVersionKey : "disabled",
+                ["embeddingCircuitOpen"] = circuitBreaker?.IsOpen ?? false,
+                ["embeddingBackgroundSucceeded"] = embeddingDiagnostics?.SucceededCount ?? 0L,
+                ["embeddingBackgroundFailed"] = embeddingDiagnostics?.FailedCount ?? 0L,
+                ["embeddingPendingRecovery"] = embeddingDiagnostics?.CurrentlyFailedProductCount ?? 0
             };
 
             return health.Status == Elastic.Clients.Elasticsearch.HealthStatus.Red

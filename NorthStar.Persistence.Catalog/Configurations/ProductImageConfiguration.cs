@@ -18,5 +18,9 @@ public sealed class ProductImageConfiguration : IEntityTypeConfiguration<Product
             .HasMaxLength(ProductImageUrl.MaxLength).IsRequired();
         builder.Property(image => image.IsMain).IsRequired();
         builder.Property(image => image.SortOrder).IsRequired();
+        builder.HasIndex(image => new { image.ProductId, image.IsMain, image.SortOrder, image.Id })
+            .HasDatabaseName("IX_ProductImages_ProductId_IsMain_SortOrder_Id")
+            .IsDescending(false, true, false, false)
+            .IncludeProperties(image => new { image.ImageUrl });
     }
 }

@@ -32,6 +32,7 @@ public static class CatalogCacheConventions
         public const string ProductReviews = "Catalog.ProductReviews";
         public const string Categories = "Catalog.Categories";
         public const string Brands = "Catalog.Brands";
+        public const string QueryEmbedding = "Catalog.QueryEmbedding";
     }
 
     public static class Keys
@@ -47,6 +48,16 @@ public static class CatalogCacheConventions
                 CultureInfo.InvariantCulture,
                 $"catalog:product-reviews:v1:{productId:D}:p{page}:s{pageSize}");
 
+        public static string QueryEmbedding(string modelVersionKey, string normalizedQuery)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(modelVersionKey);
+            ArgumentException.ThrowIfNullOrWhiteSpace(normalizedQuery);
+
+            var modelHash = ComputeShortSha256(modelVersionKey.Trim().ToLowerInvariant());
+            var queryHash = NormalizeSearchToken(normalizedQuery);
+            return $"catalog:search-emb:v1:{modelHash}:{queryHash}";
+        }
+
         public static string ProductListing(ProductSearch search)
         {
             ArgumentNullException.ThrowIfNull(search);
@@ -58,9 +69,23 @@ public static class CatalogCacheConventions
             var featured = search.IsFeatured.HasValue ? (search.IsFeatured.Value ? "1" : "0") : "any";
             var searchToken = NormalizeSearchToken(search.Search);
 
-            return string.Create(
+            var baseKey = string.Create(
                 CultureInfo.InvariantCulture,
                 $"catalog:products:v1:p{search.Page}:s{search.PageSize}:sort-{sort}:d{desc}:b-{brand}:c-{category}:f-{featured}:q-{searchToken}");
+
+            if (!search.MinPrice.HasValue && !search.MaxPrice.HasValue && !search.InStockOnly.HasValue && string.IsNullOrWhiteSpace(search.Color))
+            {
+                return baseKey;
+            }
+
+            var minPrice = search.MinPrice.HasValue ? search.MinPrice.Value.ToString("0.##", CultureInfo.InvariantCulture) : "none";
+            var maxPrice = search.MaxPrice.HasValue ? search.MaxPrice.Value.ToString("0.##", CultureInfo.InvariantCulture) : "none";
+            var inStock = search.InStockOnly.HasValue ? (search.InStockOnly.Value ? "1" : "0") : "any";
+            var colorToken = NormalizeSearchToken(search.Color);
+
+            return string.Create(
+                CultureInfo.InvariantCulture,
+                $"{baseKey}:min-{minPrice}:max-{maxPrice}:stk-{inStock}:clr-{colorToken}");
         }
 
         /// <summary>

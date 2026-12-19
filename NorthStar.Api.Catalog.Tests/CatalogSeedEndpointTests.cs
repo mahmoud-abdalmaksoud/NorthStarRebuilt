@@ -8,13 +8,14 @@ using Xunit;
 
 namespace NorthStar.Api.Catalog.Tests;
 
-public sealed class CatalogSeedEndpointTests
+[Collection(SqlServerHttpCollection.Name)]
+public sealed class CatalogSeedEndpointTests(SqlServerHttpFixture fixture)
 {
     [SqlServerFact]
     public async Task Lookup_and_review_creation_validate_persist_recalculate_and_enforce_versions()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync();
-        await using var factory = new CatalogApiFactory(database.ConnectionString);
+        var database = await fixture.ResetAsync();
+        var factory = fixture.Factory;
         using var client = factory.CreateAdminClient();
 
         foreach (var kind in new[] { "brands", "categories" })

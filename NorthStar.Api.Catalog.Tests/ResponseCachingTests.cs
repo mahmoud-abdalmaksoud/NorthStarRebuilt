@@ -23,7 +23,21 @@ using Xunit;
 
 namespace NorthStar.Api.Catalog.Tests;
 
-public sealed class ResponseCachingTests
+public sealed class ResponseCachingSharedFixture : IAsyncLifetime
+{
+    internal RecordingSender Sender { get; } = new();
+    internal CatalogApiFactory Factory { get; }
+
+    public ResponseCachingSharedFixture()
+    {
+        Factory = new CatalogApiFactory(sender: Sender, relaxRateLimiting: true);
+    }
+
+    public Task InitializeAsync() => Task.CompletedTask;
+    public Task DisposeAsync() => Factory.DisposeAsync().AsTask();
+}
+
+public sealed class ResponseCachingTests(ResponseCachingSharedFixture shared) : IClassFixture<ResponseCachingSharedFixture>
 {
     private static readonly Guid SampleProductId = RecordingSender.ProductId;
 
@@ -162,8 +176,8 @@ public sealed class ResponseCachingTests
     [InlineData("/api/catalog/categories", 300)]
     public async Task Public_catalog_endpoints_emit_intended_cache_control_durations(string path, int expectedSeconds)
     {
-        await using var factory = new CatalogApiFactory(sender: new RecordingSender());
-        using var client = factory.CreateClient();
+        shared.Sender.Reset();
+        using var client = shared.Factory.CreateClient();
 
         using var response = await client.GetAsync(path);
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
@@ -185,28 +199,25 @@ public sealed class ResponseCachingTests
     public async Task Protected_endpoints_are_never_publicly_cached_and_enforce_authorization(string path, bool requireAdmin)
     {
         var executions = 0;
-        var sender = new RecordingSender
+        shared.Sender.Reset((request, _) =>
         {
-            Handler = (request, _) =>
+            Interlocked.Increment(ref executions);
+            return Task.FromResult<object>(request switch
             {
-                Interlocked.Increment(ref executions);
-                return Task.FromResult<object>(request switch
-                {
-                    GetCurrentUserQuery q => Result<AuthUser>.Success(new(q.UserId, "user@example.test", [AuthRoles.Customer])),
-                    GetCart => Result<CartDto>.Success(new(Guid.NewGuid(), [], 0m)),
-                    GetWishlist => Result<WishlistDto>.Success(new(Guid.NewGuid(), [], 1, 20, 0)),
-                    GetCustomerOrdersQuery => Result<OrdersPagedResult<OrderSummaryDto>>.Success(new([], 1, 20, 0)),
-                    GetPaymentByOrderIdQuery q => Result<PaymentDto>.Success(new(
-                        Guid.NewGuid(), q.OrderId, "ORD-0001", "cache-test-user", "Simulated", PaymentStatus.Pending,
-                        100m, "USD", null, null, null, null, null, null, 0,
-                        DateTime.UtcNow, null, null, null, null, null, null)),
-                    ListAdminProducts or ListDeletedProducts => Result<PagedResult<ProductSummaryDto>>.Success(new([], 1, 20, 0)),
-                    _ => throw new InvalidOperationException($"Unexpected request: {request.GetType().Name}")
-                });
-            }
-        };
+                GetCurrentUserQuery q => Result<AuthUser>.Success(new(q.UserId, "user@example.test", [AuthRoles.Customer])),
+                GetCart => Result<CartDto>.Success(new(Guid.NewGuid(), [], 0m)),
+                GetWishlist => Result<WishlistDto>.Success(new(Guid.NewGuid(), [], 1, 20, 0)),
+                GetCustomerOrdersQuery => Result<OrdersPagedResult<OrderSummaryDto>>.Success(new([], 1, 20, 0)),
+                GetPaymentByOrderIdQuery q => Result<PaymentDto>.Success(new(
+                    Guid.NewGuid(), q.OrderId, "ORD-0001", "cache-test-user", "Simulated", PaymentStatus.Pending,
+                    100m, "USD", null, null, null, null, null, null, 0,
+                    DateTime.UtcNow, null, null, null, null, null, null)),
+                ListAdminProducts or ListDeletedProducts => Result<PagedResult<ProductSummaryDto>>.Success(new([], 1, 20, 0)),
+                _ => throw new InvalidOperationException($"Unexpected request: {request.GetType().Name}")
+            });
+        });
 
-        await using var factory = new CatalogApiFactory(sender: sender);
+        var factory = shared.Factory;
         using var authedClient = requireAdmin
             ? factory.CreateAdminClient()
             : CreateAuthenticatedClient(factory, AuthRoles.Customer);
@@ -237,22 +248,18 @@ public sealed class ResponseCachingTests
     public async Task Real_time_inventory_availability_endpoint_remains_uncached()
     {
         var executions = 0;
-        var sender = new RecordingSender
+        shared.Sender.Reset((request, _) =>
         {
-            Handler = (request, _) =>
+            Interlocked.Increment(ref executions);
+            return Task.FromResult<object>(request switch
             {
-                Interlocked.Increment(ref executions);
-                return Task.FromResult<object>(request switch
-                {
-                    GetAvailableStock q => Result<ProductAvailabilityDto>.Success(
-                        new(q.ProductId, 10, true, [])),
-                    _ => throw new InvalidOperationException($"Unexpected request: {request.GetType().Name}")
-                });
-            }
-        };
+                GetAvailableStock q => Result<ProductAvailabilityDto>.Success(
+                    new(q.ProductId, 10, true, [])),
+                _ => throw new InvalidOperationException($"Unexpected request: {request.GetType().Name}")
+            });
+        });
 
-        await using var factory = new CatalogApiFactory(sender: sender);
-        using var client = factory.CreateClient();
+        using var client = shared.Factory.CreateClient();
 
         using var first = await client.GetAsync($"/api/inventory/{SampleProductId}/availability");
         Assert.Equal(HttpStatusCode.OK, first.StatusCode);

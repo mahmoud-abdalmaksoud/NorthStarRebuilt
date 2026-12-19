@@ -15,13 +15,76 @@ using ShoppingCart = NorthStar.Domain.Cart.Cart;
 
 namespace NorthStar.Integration.Cart.Tests;
 
-public sealed class CartPersistenceTests
+public sealed class CartPersistenceFixture : IAsyncLifetime
+{
+    private SqlServerTestDatabase? _database;
+    private ServiceProvider? _services;
+    private bool _schemaReady;
+
+    internal SqlServerTestDatabase Database =>
+        _database ?? throw new InvalidOperationException("SQL Server test database is not initialized.");
+
+    internal ServiceProvider Services =>
+        _services ?? throw new InvalidOperationException("Cart service provider is not initialized.");
+
+    public async Task InitializeAsync()
+    {
+        if (SqlServerTestDatabase.SkipReason is not null)
+            return;
+
+        _database = await SqlServerTestDatabase.CreateAsync(initializeSchema: false);
+        _services = new ServiceCollection()
+            .AddCartInfrastructure(_database.ConnectionString)
+            .AddCatalogPersistence(_database.ConnectionString)
+            .BuildServiceProvider(new ServiceProviderOptions { ValidateScopes = true, ValidateOnBuild = true });
+        await EnsureSchemaReadyAsync();
+    }
+
+    private async Task EnsureSchemaReadyAsync()
+    {
+        if (_schemaReady)
+            return;
+
+        await Database.ResetSchemaAsync();
+        await using (var catalog = Database.CreateContext())
+            await catalog.Database.EnsureCreatedAsync();
+
+        await using var scope = Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<CartDbContext>().Database.MigrateAsync();
+        _schemaReady = true;
+    }
+
+    internal async Task<(SqlServerTestDatabase Database, ServiceProvider Services)> ResetToCatalogOnlyAsync()
+    {
+        await Database.ResetSchemaAsync();
+        await using (var catalog = Database.CreateContext())
+            await catalog.Database.EnsureCreatedAsync();
+        _schemaReady = false;
+        return (Database, Services);
+    }
+
+    internal async Task<(SqlServerTestDatabase Database, ServiceProvider Services)> ResetAsync()
+    {
+        await EnsureSchemaReadyAsync();
+        await Database.ResetDataAsync();
+        return (Database, Services);
+    }
+
+    public async Task DisposeAsync()
+    {
+        if (_services is not null)
+            await _services.DisposeAsync();
+        if (_database is not null)
+            await _database.DisposeAsync();
+    }
+}
+
+public sealed class CartPersistenceTests(CartPersistenceFixture shared) : IClassFixture<CartPersistenceFixture>
 {
     [SqlServerFact]
     public async Task Migration_is_repeatable_and_reversible_in_the_shared_database()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync();
-        await using var services = CreateServices(database);
+        var (database, services) = await shared.ResetToCatalogOnlyAsync();
         await using var scope = services.CreateAsyncScope();
         var context = scope.ServiceProvider.GetRequiredService<CartDbContext>();
 
@@ -42,11 +105,9 @@ public sealed class CartPersistenceTests
     [SqlServerFact]
     public async Task Cart_round_trips_with_orphan_deletion_and_case_sensitive_ownership()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync();
-        await using var services = CreateServices(database);
+        var (_, services) = await shared.ResetAsync();
         await using var writeScope = services.CreateAsyncScope();
         var write = writeScope.ServiceProvider;
-        await write.GetRequiredService<CartDbContext>().Database.MigrateAsync();
 
         var cart = ShoppingCart.Create("Owner");
         var item = cart.AddProduct(Guid.NewGuid(), Guid.NewGuid(), 2, 12.34m);
@@ -81,14 +142,12 @@ public sealed class CartPersistenceTests
     [SqlServerFact]
     public async Task Constraints_and_rowversion_protect_the_cart_against_invalid_and_stale_writes()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync();
-        await using var services = CreateServices(database);
+        var (_, services) = await shared.ResetAsync();
         await using var firstScope = services.CreateAsyncScope();
         await using var secondScope = services.CreateAsyncScope();
         var first = firstScope.ServiceProvider;
         var second = secondScope.ServiceProvider;
         var context = first.GetRequiredService<CartDbContext>();
-        await context.Database.MigrateAsync();
 
         var cart = ShoppingCart.Create("owner");
         var item = cart.AddProduct(Guid.NewGuid(), null, 2, 3m);
@@ -114,7 +173,7 @@ public sealed class CartPersistenceTests
     [SqlServerFact]
     public async Task Catalog_contract_reads_current_offers_images_and_soft_deletion_in_one_batch()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync();
+        var (database, services) = await shared.ResetAsync();
         await using var catalog = database.CreateContext();
         var standalone = CatalogTestData.CreateProduct("STANDALONE");
         standalone.SetDiscountPrice(ProductPrice.From(57.25m));
@@ -135,7 +194,6 @@ public sealed class CartPersistenceTests
         catalog.Products.AddRange(standalone, variantProduct, inactive, deleted);
         await catalog.SaveChangesAsync();
 
-        await using var services = CreateServices(database);
         await using var scope = services.CreateAsyncScope();
         var reader = scope.ServiceProvider.GetRequiredService<ICartProductCatalog>();
         var products = await reader.GetProductsAsync(

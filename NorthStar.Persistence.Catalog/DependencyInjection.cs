@@ -8,6 +8,7 @@ using NorthStar.Application.Catalog.Categories;
 using NorthStar.Application.Catalog.Contracts;
 using NorthStar.Persistence.Catalog.Application;
 using NorthStar.Persistence.Catalog.Categories;
+using NorthStar.Persistence.Catalog.Outbox;
 using NorthStar.Persistence.Catalog.ReadModel;
 
 namespace NorthStar.Persistence.Catalog;
@@ -30,6 +31,7 @@ public static class DependencyInjection
         services.AddDbContext<CatalogDbContext>(options => options.UseSqlServer(connectionString, configureSqlServer));
         services.AddScoped<IProductWriteRepository, ProductWriteRepository>();
         services.AddScoped<ICatalogUnitOfWork, CatalogUnitOfWork>();
+        services.AddScoped<ICatalogSearchOutbox, CatalogSearchOutbox>();
         services.AddScoped<IProductReadRepository, ProductReadRepository>();
         services.AddScoped<IProductSearchSource, ProductSearchSource>();
         services.AddScoped<ICartProductCatalog, CartProductCatalog>();

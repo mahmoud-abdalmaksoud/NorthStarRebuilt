@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using NorthStar.Domain.Products;
 using NorthStar.Domain.Products.ValueObjects;
+using NorthStar.Persistence.Catalog.Outbox;
 
 namespace NorthStar.Persistence.Catalog;
 
@@ -12,6 +13,7 @@ public sealed partial class CatalogDbContext(DbContextOptions<CatalogDbContext> 
     public DbSet<ProductReview> ProductReviews => Set<ProductReview>();
     public DbSet<Brand> Brands => Set<Brand>();
     public DbSet<Category> Categories => Set<Category>();
+    public DbSet<CatalogSearchOutboxMessage> SearchOutboxMessages => Set<CatalogSearchOutboxMessage>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

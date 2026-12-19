@@ -1,22 +1,42 @@
 using System.Net;
 using System.Text.Json;
-using Microsoft.AspNetCore.OpenApi;
 using Microsoft.OpenApi;
 using NorthStarRebuilt.Http;
 using Xunit;
 
 namespace NorthStar.Api.Catalog.Tests;
 
-public sealed class HealthOpenApiDocumentTests
+public sealed class HealthOpenApiFixture : IAsyncLifetime
 {
-    private const string ConnectionWithSecret =
+    internal const string ConnectionWithSecret =
         "Server=127.0.0.1,1;Database=OpenApiHealthTests;User ID=openapi-user;Password=openapi-secret-do-not-expose;Connect Timeout=1;ConnectRetryCount=0;TrustServerCertificate=True";
 
+    internal CatalogApiFactory DevelopmentFactory { get; } = new(
+        ConnectionWithSecret,
+        environment: "Development",
+        relaxRateLimiting: true,
+        defaultRequestTimeoutSeconds: 60);
+
+    internal CatalogApiFactory ProductionFactory { get; } = new(
+        ConnectionWithSecret,
+        environment: "Production",
+        relaxRateLimiting: true);
+
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    public async Task DisposeAsync()
+    {
+        await DevelopmentFactory.DisposeAsync();
+        await ProductionFactory.DisposeAsync();
+    }
+}
+
+public sealed class HealthOpenApiDocumentTests(HealthOpenApiFixture fixture) : IClassFixture<HealthOpenApiFixture>
+{
     [Fact]
     public async Task OpenApi_document_includes_api_info_and_anonymous_health_endpoint_without_overwriting_existing_paths()
     {
-        await using var factory = new CatalogApiFactory(ConnectionWithSecret, environment: "Development");
-        using var client = factory.CreateClient();
+        using var client = fixture.DevelopmentFactory.CreateClient();
 
         using var response = await client.GetAsync("/openapi/v1.json");
         var rawJson = await response.Content.ReadAsStringAsync();
@@ -73,8 +93,7 @@ public sealed class HealthOpenApiDocumentTests
     [Fact]
     public async Task Swagger_ui_remains_functional_in_development_and_openapi_is_hidden_in_production()
     {
-        await using var devFactory = new CatalogApiFactory(ConnectionWithSecret, environment: "Development");
-        using var devClient = devFactory.CreateClient();
+        using var devClient = fixture.DevelopmentFactory.CreateClient();
         using var swaggerResponse = await devClient.GetAsync("/swagger/index.html");
         using var swaggerScriptResponse = await devClient.GetAsync("/swagger/index.js");
         var swaggerScript = await swaggerScriptResponse.Content.ReadAsStringAsync();
@@ -83,8 +102,7 @@ public sealed class HealthOpenApiDocumentTests
         Assert.Equal(HttpStatusCode.OK, swaggerScriptResponse.StatusCode);
         Assert.Contains("/openapi/v1.json", swaggerScript, StringComparison.Ordinal);
 
-        await using var prodFactory = new CatalogApiFactory(ConnectionWithSecret, environment: "Production");
-        using var prodClient = prodFactory.CreateClient();
+        using var prodClient = fixture.ProductionFactory.CreateClient();
         using var prodOpenApi = await prodClient.GetAsync("/openapi/v1.json");
         using var prodSwagger = await prodClient.GetAsync("/swagger/index.html");
 

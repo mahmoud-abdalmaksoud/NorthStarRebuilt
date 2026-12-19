@@ -1,0 +1,135 @@
+name: Live External Integration Tests
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_stripe_test_mode:
+        description: "Run Tier 3 Stripe Test Mode smoke test (requires rk_test_* or sk_test_* secret)"
+        type: boolean
+        default: true
+      run_gemini_live:
+        description: "Run live Google Gemini embedding connectivity test (requires GEMINI_API_KEY secret)"
+        type: boolean
+        default: false
+  schedule:
+    # Weekly Stripe Test Mode smoke check every Monday at 03:00 UTC (only runs on master)
+    - cron: "0 3 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: live-integration-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+
+jobs:
+  stripe-test-mode:
+    name: Stripe Test Mode Smoke Tests
+    if: github.event_name == 'schedule' || inputs.run_stripe_test_mode == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: live-integration
+    env:
+      NORTHSTAR_STRIPE_TEST_API_KEY: ${{ secrets.NORTHSTAR_STRIPE_TEST_API_KEY }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Verify restricted Stripe Test Mode key is configured
+        run: |
+          if [[ -z "${NORTHSTAR_STRIPE_TEST_API_KEY:-}" ]]; then
+            echo "ERROR: NORTHSTAR_STRIPE_TEST_API_KEY secret is not configured in the 'live-integration' environment." >&2
+            exit 1
+          fi
+          if [[ ! "${NORTHSTAR_STRIPE_TEST_API_KEY}" =~ ^(rk_test_|sk_test_) ]]; then
+            echo "ERROR: Refusing to run with a non-test Stripe key. Only rk_test_* or sk_test_* keys are permitted." >&2
+            exit 1
+          fi
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Restore & build Payments integration test project
+        run: |
+          dotnet restore NorthStar.Integration.Payments.Tests/NorthStar.Integration.Payments.Tests.csproj --locked-mode
+          dotnet build NorthStar.Integration.Payments.Tests/NorthStar.Integration.Payments.Tests.csproj -c Release --no-restore
+
+      - name: Execute Stripe Test Mode smoke test
+        run: bash scripts/ci/run-tests.sh live-stripe TestResults/live-stripe
+
+      - name: Verify live test executed (no silent skips)
+        if: always()
+        run: |
+          python3 scripts/ci/summarize-trx.py TestResults/live-stripe \
+            --title "Stripe Test Mode Live Smoke Tests" \
+            --fail-on-skipped \
+            --min-executed 1
+
+      - name: Upload live Stripe test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-live-stripe-${{ github.sha }}
+          path: TestResults/live-stripe
+          retention-days: 14
+
+  gemini-live:
+    name: Google Gemini Live Embedding Connectivity
+    if: github.event_name == 'workflow_dispatch' && inputs.run_gemini_live == true
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: live-integration
+    env:
+      NORTHSTAR_RUN_LIVE_GEMINI_TESTS: "true"
+      SemanticSearch__ApiKey: ${{ secrets.NORTHSTAR_GEMINI_API_KEY }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Verify Gemini API key is configured
+        run: |
+          if [[ -z "${SemanticSearch__ApiKey:-}" ]]; then
+            echo "ERROR: NORTHSTAR_GEMINI_API_KEY secret is not configured in the 'live-integration' environment." >&2
+            exit 1
+          fi
+
+      - name: Setup .NET SDK
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Restore & build Catalog infrastructure test project
+        run: |
+          dotnet restore NorthStar.Infrastructure.Catalog.Tests/NorthStar.Infrastructure.Catalog.Tests.csproj --locked-mode
+          dotnet build NorthStar.Infrastructure.Catalog.Tests/NorthStar.Infrastructure.Catalog.Tests.csproj -c Release --no-restore
+
+      - name: Execute Google Gemini connectivity & embedding test
+        run: |
+          mkdir -p TestResults/live-gemini
+          dotnet test NorthStar.Infrastructure.Catalog.Tests/NorthStar.Infrastructure.Catalog.Tests.csproj \
+            -c Release --no-build --verbosity minimal \
+            --filter "FullyQualifiedName~Real_Google_Gemini_connectivity_and_embedding_generation_succeeds" \
+            --results-directory TestResults/live-gemini \
+            --logger "trx;LogFileName=GoogleGeminiLive.trx"
+
+      - name: Verify live Gemini test executed (no silent skips)
+        if: always()
+        run: |
+          python3 scripts/ci/summarize-trx.py TestResults/live-gemini \
+            --title "Google Gemini Live Connectivity Test" \
+            --fail-on-skipped \
+            --min-executed 1
+
+      - name: Upload live Gemini test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-live-gemini-${{ github.sha }}
+          path: TestResults/live-gemini
+          retention-days: 14

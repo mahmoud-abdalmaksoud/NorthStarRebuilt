@@ -14,16 +14,17 @@ using Xunit;
 
 namespace NorthStar.Persistence.Catalog.Tests;
 
-public sealed class ApplicationPersistenceTests
+[Collection(CatalogDatabaseCollection.Name)]
+public sealed class ApplicationPersistenceTests(CatalogDatabaseFixture fixture)
 {
     [SqlServerFact]
     public async Task Detail_and_review_reads_preserve_utc_paging_and_missing_product_behavior()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync();
+        var database = await fixture.ResetAndGetDatabaseAsync();
         var product = CatalogTestData.CreateAggregate();
         product.Activate();
         await SeedAsync(database, product);
-        await using var provider = database.CreateApplicationProvider();
+        var provider = fixture.ApplicationProvider;
         await using var scope = provider.CreateAsyncScope();
         var reader = scope.ServiceProvider.GetRequiredService<IProductReadRepository>();
         var context = scope.ServiceProvider.GetRequiredService<CatalogDbContext>();
@@ -74,7 +75,7 @@ public sealed class ApplicationPersistenceTests
     [SqlServerFact]
     public async Task Lookup_reads_filter_inactive_rows_sort_ties_and_preserve_parent_ids()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync();
+        var database = await fixture.ResetAndGetDatabaseAsync();
         var brands = new[]
         {
             Brand.Create(BrandId.New(), BrandName.From("Same")),
@@ -93,7 +94,7 @@ public sealed class ApplicationPersistenceTests
             await context.SaveChangesAsync();
         }
 
-        await using var provider = database.CreateApplicationProvider();
+        var provider = fixture.ApplicationProvider;
         await using var scope = provider.CreateAsyncScope();
         var reader = scope.ServiceProvider.GetRequiredService<IProductReadRepository>();
         var brandRows = await reader.ListBrandsAsync(CancellationToken.None);
@@ -110,8 +111,8 @@ public sealed class ApplicationPersistenceTests
     [SqlServerFact]
     public async Task Repositories_share_the_catalog_context_transaction_for_reads_commit_and_rollback()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync();
-        await using var provider = database.CreateApplicationProvider();
+        var database = await fixture.ResetAndGetDatabaseAsync();
+        var provider = fixture.ApplicationProvider;
         await using var scope = provider.CreateAsyncScope();
         var context = scope.ServiceProvider.GetRequiredService<CatalogDbContext>();
         var writer = scope.ServiceProvider.GetRequiredService<IProductWriteRepository>();
@@ -147,8 +148,8 @@ public sealed class ApplicationPersistenceTests
     [SqlServerFact]
     public async Task Product_variant_image_and_inventory_commands_work_through_mediatr()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync();
-        await using var provider = database.CreateApplicationProvider();
+        var database = await fixture.ResetAndGetDatabaseAsync();
+        var provider = fixture.ApplicationProvider;
         await using var scope = provider.CreateAsyncScope();
         var sender = scope.ServiceProvider.GetRequiredService<ISender>();
 
@@ -211,12 +212,12 @@ public sealed class ApplicationPersistenceTests
     [SqlServerFact]
     public async Task Soft_delete_filters_every_direct_set_and_restore_preserves_children_but_stays_inactive()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync();
+        var database = await fixture.ResetAndGetDatabaseAsync();
         var product = CatalogTestData.CreateAggregate();
         product.Activate();
         product.SetVariantActive(product.Variants.First().Id, false);
         await SeedAsync(database, product);
-        await using var provider = database.CreateApplicationProvider();
+        var provider = fixture.ApplicationProvider;
         await using var scope = provider.CreateAsyncScope();
         var sender = scope.ServiceProvider.GetRequiredService<ISender>();
         var id = product.Id.Value;
@@ -275,7 +276,7 @@ public sealed class ApplicationPersistenceTests
     [SqlServerFact]
     public async Task Browsing_search_filters_paging_and_admin_visibility_execute_in_sql()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync();
+        var database = await fixture.ResetAndGetDatabaseAsync();
         var brand = Brand.Create(BrandId.New(), BrandName.From("Brand"));
         var inactiveBrand = Brand.Create(BrandId.New(), BrandName.From("Inactive"));
         inactiveBrand.Deactivate();
@@ -303,7 +304,7 @@ public sealed class ApplicationPersistenceTests
             await context.SaveChangesAsync();
         }
 
-        await using var provider = database.CreateApplicationProvider();
+        var provider = fixture.ApplicationProvider;
         await using var scope = provider.CreateAsyncScope();
         var sender = scope.ServiceProvider.GetRequiredService<ISender>();
         var search = new ProductSearch(Search: "Al", Sort: ProductSort.Name, Descending: false);
@@ -335,11 +336,11 @@ public sealed class ApplicationPersistenceTests
     [SqlServerFact]
     public async Task Deleted_products_and_variants_keep_skus_reserved_in_separate_namespaces()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync();
+        var database = await fixture.ResetAndGetDatabaseAsync();
         var product = CatalogTestData.CreateAggregate();
         product.SoftDelete();
         await SeedAsync(database, product);
-        await using var provider = database.CreateApplicationProvider();
+        var provider = fixture.ApplicationProvider;
         await using var scope = provider.CreateAsyncScope();
         var sender = scope.ServiceProvider.GetRequiredService<ISender>();
 
@@ -354,10 +355,10 @@ public sealed class ApplicationPersistenceTests
     [SqlServerFact]
     public async Task Review_removal_recalculates_rating_and_advances_the_parent_version()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync();
+        var database = await fixture.ResetAndGetDatabaseAsync();
         var product = CatalogTestData.CreateAggregate();
         await SeedAsync(database, product);
-        await using var provider = database.CreateApplicationProvider();
+        var provider = fixture.ApplicationProvider;
         await using var scope = provider.CreateAsyncScope();
         var sender = scope.ServiceProvider.GetRequiredService<ISender>();
         var before = Success(await sender.Send(new GetAdminProduct(product.Id.Value)));
@@ -377,10 +378,10 @@ public sealed class ApplicationPersistenceTests
     [SqlServerFact]
     public async Task Concurrent_child_update_returns_conflict_and_rolls_back_the_entire_command()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync();
+        var database = await fixture.ResetAndGetDatabaseAsync();
         var product = CatalogTestData.CreateAggregate();
         await SeedAsync(database, product);
-        await using var provider = database.CreateApplicationProvider();
+        var provider = fixture.ApplicationProvider;
         await using var scope = provider.CreateAsyncScope();
         var sender = scope.ServiceProvider.GetRequiredService<ISender>();
         var before = Success(await sender.Send(new GetAdminProduct(product.Id.Value)));
@@ -413,10 +414,10 @@ public sealed class ApplicationPersistenceTests
     [SqlServerFact]
     public async Task Parent_rowversion_advances_even_if_child_command_does_not_change_the_timestamp_value()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync();
+        var database = await fixture.ResetAndGetDatabaseAsync();
         var product = CatalogTestData.CreateAggregate();
         await SeedAsync(database, product);
-        await using var provider = database.CreateApplicationProvider();
+        var provider = fixture.ApplicationProvider;
         await using var scope = provider.CreateAsyncScope();
         var repository = scope.ServiceProvider.GetRequiredService<IProductWriteRepository>();
         var unit = scope.ServiceProvider.GetRequiredService<ICatalogUnitOfWork>();
@@ -434,10 +435,10 @@ public sealed class ApplicationPersistenceTests
     [SqlServerFact]
     public async Task Failure_cancellation_and_unexpected_faults_discard_pending_changes()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync();
+        var database = await fixture.ResetAndGetDatabaseAsync();
         var product = CatalogTestData.CreateAggregate();
         await SeedAsync(database, product);
-        await using var provider = database.CreateApplicationProvider();
+        var provider = fixture.ApplicationProvider;
         await using var scope = provider.CreateAsyncScope();
         var sender = scope.ServiceProvider.GetRequiredService<ISender>();
         var original = Success(await sender.Send(new GetAdminProduct(product.Id.Value)));
@@ -470,8 +471,8 @@ public sealed class ApplicationPersistenceTests
     [SqlServerFact]
     public async Task A_uniqueness_race_is_translated_to_a_conflict_and_rolled_back()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync();
-        await using var provider = database.CreateApplicationProvider();
+        var database = await fixture.ResetAndGetDatabaseAsync();
+        var provider = fixture.ApplicationProvider;
         await using var scope = provider.CreateAsyncScope();
         var executor = scope.ServiceProvider.GetRequiredService<ProductCommandExecutor>();
 
@@ -491,7 +492,7 @@ public sealed class ApplicationPersistenceTests
     [SqlServerFact]
     public async Task Product_listings_project_main_image_stock_and_pricing_without_n_plus_one_queries()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync();
+        var database = await fixture.ResetAndGetDatabaseAsync();
 
         // 1. Primary image has higher SortOrder than non-main image; active in-stock variant + variant price override + discount price.
         var primaryWithStock = Product.Create(ProductId.New(), ProductName.From("Alpha Coat"), ProductDescription.From("Warm"),

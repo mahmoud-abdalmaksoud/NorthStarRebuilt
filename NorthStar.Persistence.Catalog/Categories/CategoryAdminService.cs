@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using NorthStar.Application.Catalog.Abstractions;
 using NorthStar.Application.Catalog.Caching;
 using NorthStar.Application.Catalog.Categories;
 using NorthStar.Application.Common;
@@ -12,11 +13,14 @@ internal sealed class CategoryAdminService(
     CatalogDbContext db,
     IAuditWriter? auditWriter = null,
     TimeProvider? timeProvider = null,
-    ICatalogCacheInvalidator? cacheInvalidator = null) : ICategoryAdminService
+    ICatalogCacheInvalidator? cacheInvalidator = null,
+    IProductSearchSynchronizer? searchSynchronizer = null,
+    IProductSearchSource? searchSource = null) : ICategoryAdminService
 {
     private readonly IAuditWriter _auditWriter = auditWriter ?? NullAuditWriter.Instance;
     private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
     private readonly ICatalogCacheInvalidator _cacheInvalidator = cacheInvalidator ?? NullCatalogCacheInvalidator.Instance;
+    private readonly IProductSearchSynchronizer _searchSynchronizer = searchSynchronizer ?? NullProductSearchSynchronizer.Instance;
     public async Task<IReadOnlyList<AdminCategorySummaryDto>> ListAsync(
         string? search = null,
         bool includeArchived = true,
@@ -263,6 +267,24 @@ internal sealed class CategoryAdminService(
         }
 
         await _cacheInvalidator.InvalidateCategoriesAsync("CategoryUpdated", cancellationToken);
+
+        var nameChanged = !string.Equals(before["name"] as string, category.Name.Value, StringComparison.Ordinal);
+        var parentChanged = !string.Equals(before["parentCategoryId"] as string, category.ParentCategoryId?.Value.ToString("D"), StringComparison.Ordinal);
+        if ((nameChanged || parentChanged) && searchSource is not null)
+        {
+            try
+            {
+                var affectedProductIds = await searchSource.GetActiveIdsByCategoryAsync(category.Id.Value, cancellationToken);
+                foreach (var affectedId in affectedProductIds)
+                {
+                    await _searchSynchronizer.SyncProductAsync(affectedId, cancellationToken);
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // Never fail category update if Elasticsearch or embedding synchronization is temporarily unavailable.
+            }
+        }
 
         await _auditWriter.WriteAsync(new AuditEntry(
             Action: "catalog.category_updated",

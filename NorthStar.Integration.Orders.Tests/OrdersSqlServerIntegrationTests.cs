@@ -17,6 +17,7 @@ using NorthStar.Application.Orders.Checkout;
 using NorthStar.Application.Orders.Queries;
 using NorthStar.Domain.Orders.Enums;
 using NorthStar.Infrastructure.Auth;
+using NorthStar.Infrastructure.Orders;
 using NorthStar.Infrastructure.Orders.Background;
 using NorthStar.Infrastructure.Orders.Payments;
 using NorthStar.Persistence.Cart;
@@ -29,7 +30,7 @@ using Xunit;
 
 namespace NorthStar.Integration.Orders.Tests;
 
-public sealed class OrdersSqlServerIntegrationTests
+public sealed class OrdersSqlServerIntegrationTests(ReusableSqlDatabaseFixture dbFixture) : IClassFixture<ReusableSqlDatabaseFixture>
 {
     private const string ProductsAdminPath = "/api/catalog/admin/products";
     private const string WarehousesPath = "/api/warehouses";
@@ -43,16 +44,24 @@ public sealed class OrdersSqlServerIntegrationTests
     [SqlServerFact]
     public async Task Development_initialization_and_migration_are_repeatable_and_reversible()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync(initializeSchema: false);
+        var database = await dbFixture.GetCleanEmptyDatabaseAsync();
         await Program.Main(
         [
             "--environment", "Development",
             "--ConnectionStrings:Catalog", database.ConnectionString,
+            "--DatabaseLogging:Enabled", "false",
+            "--Caching:Redis:Enabled", "false",
+            "--Elasticsearch:Enabled", "false",
+            "--SemanticSearch:Enabled", "false",
+            "--SemanticSearch:EnableBackgroundEmbeddingWorker", "false",
             "--initialize-orders"
         ]);
 
-        await using var factory = new CatalogApiFactory(database.ConnectionString);
-        await using var scope = factory.Services.CreateAsyncScope();
+        await using var services = new ServiceCollection()
+            .AddLogging()
+            .AddOrdersInfrastructure(database.ConnectionString, paymentOptions: null, isDevelopment: true)
+            .BuildServiceProvider();
+        await using var scope = services.CreateAsyncScope();
         var orders = scope.ServiceProvider.GetRequiredService<OrdersDbContext>();
 
         Assert.Equal(orders.Database.GetMigrations(), await orders.Database.GetAppliedMigrationsAsync());
@@ -73,7 +82,7 @@ public sealed class OrdersSqlServerIntegrationTests
     [SqlServerFact]
     public async Task End_to_end_checkout_payment_webhook_fulfillment_idempotency_and_snapshot_preservation()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync(initializeSchema: false);
+        var database = await dbFixture.GetCleanEmptyDatabaseAsync();
         await using var factory = new CatalogApiFactory(database.ConnectionString, environment: "Development");
 
         await using (var scope = factory.Services.CreateAsyncScope())

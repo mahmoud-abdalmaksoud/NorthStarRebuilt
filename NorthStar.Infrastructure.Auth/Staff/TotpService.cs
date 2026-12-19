@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Diagnostics.CodeAnalysis;
 using System.Security.Cryptography;
 using System.Text;
 
@@ -101,6 +102,10 @@ internal static class TotpService
     private static string NormalizeDigits(string code) =>
         new(code.Where(char.IsAsciiDigit).ToArray());
 
+    [SuppressMessage(
+        "Security",
+        "CA5350:Do Not Use Weak Cryptographic Algorithms",
+        Justification = "RFC 4226/6238 TOTP requires HMAC-SHA1 for authenticator app interoperability; HMAC-SHA1 is not affected by SHA-1 collision attacks.")]
     private static string ComputeHotp(byte[] key, long counter)
     {
         Span<byte> counterBytes = stackalloc byte[8];

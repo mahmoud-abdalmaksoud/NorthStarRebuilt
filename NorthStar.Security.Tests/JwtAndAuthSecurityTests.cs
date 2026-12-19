@@ -8,12 +8,13 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace NorthStar.Security.Tests;
 
-public sealed class JwtAndAuthSecurityTests
+[Collection(DefaultSecurityApiCollection.Name)]
+public sealed class JwtAndAuthSecurityTests(DefaultSecurityApiFixture shared)
 {
     [Fact]
     public async Task Expired_jwt_is_rejected_with_401()
     {
-        await using var factory = new SecurityTestApiFactory();
+        var factory = shared.Factory;
         using var client = factory.CreateClient();
 
         var expiredToken = factory.CreateCustomJwt(expiresUtc: DateTime.UtcNow.AddMinutes(-2));
@@ -26,7 +27,7 @@ public sealed class JwtAndAuthSecurityTests
     [Fact]
     public async Task Wrong_issuer_audience_or_signing_key_jwt_is_rejected_with_401()
     {
-        await using var factory = new SecurityTestApiFactory();
+        var factory = shared.Factory;
         using var client = factory.CreateClient();
 
         var badKey = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
@@ -52,7 +53,7 @@ public sealed class JwtAndAuthSecurityTests
     [Fact]
     public async Task Jwt_without_sub_claim_is_rejected_with_403()
     {
-        await using var factory = new SecurityTestApiFactory();
+        var factory = shared.Factory;
         using var client = factory.CreateClient();
 
         var missingSub = factory.CreateCustomJwt(includeSub: false);
@@ -65,7 +66,7 @@ public sealed class JwtAndAuthSecurityTests
     [Fact]
     public async Task Previous_signing_key_is_accepted_during_zero_downtime_key_rotation()
     {
-        await using var factory = new SecurityTestApiFactory();
+        var factory = shared.Factory;
         using var client = factory.CreateClient();
 
         var rotatedToken = factory.CreateCustomJwt(secretKeyBase64: factory.PreviousJwtSecretKey, subject: "rotated-user");
@@ -82,7 +83,7 @@ public sealed class JwtAndAuthSecurityTests
     [Fact]
     public async Task Oversized_login_password_exceeding_128_chars_is_rejected_before_pbkdf2()
     {
-        await using var factory = new SecurityTestApiFactory();
+        var factory = shared.Factory;
         using var client = factory.CreateClient();
 
         var payload = new { email = "victim@example.test", password = new string('P', 250) };
@@ -96,7 +97,7 @@ public sealed class JwtAndAuthSecurityTests
     [Fact]
     public async Task ValidationBehavior_is_registered_only_once_across_all_modular_monolith_contexts()
     {
-        await using var factory = new SecurityTestApiFactory();
+        var factory = shared.Factory;
         using var scope = factory.Services.CreateScope();
 
         var behaviors = scope.ServiceProvider

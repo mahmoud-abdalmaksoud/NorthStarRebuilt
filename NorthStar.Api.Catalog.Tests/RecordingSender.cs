@@ -14,6 +14,13 @@ internal sealed class RecordingSender : ISender
     internal CancellationToken LastCancellation { get; private set; }
     internal Func<object, CancellationToken, Task<object>>? Handler { get; set; }
 
+    internal void Reset(Func<object, CancellationToken, Task<object>>? handler = null)
+    {
+        LastRequest = null;
+        LastCancellation = default;
+        Handler = handler;
+    }
+
     public async Task<TResponse> Send<TResponse>(IRequest<TResponse> request, CancellationToken cancellationToken = default)
     {
         LastRequest = request;

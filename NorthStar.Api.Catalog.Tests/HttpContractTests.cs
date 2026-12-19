@@ -9,7 +9,36 @@ using Xunit;
 
 namespace NorthStar.Api.Catalog.Tests;
 
-public sealed class HttpContractTests
+[CollectionDefinition(Name)]
+public sealed class CatalogContractCollection : ICollectionFixture<HttpContractFixture>
+{
+    public const string Name = "CatalogContract";
+}
+
+public sealed class HttpContractFixture : IAsyncLifetime
+{
+    internal RecordingSender Sender { get; } = new();
+    internal RecordingSender DevelopmentSender { get; } = new();
+    internal CatalogApiFactory Factory { get; }
+    internal CatalogApiFactory DevelopmentFactory { get; }
+
+    public HttpContractFixture()
+    {
+        Factory = new CatalogApiFactory(sender: Sender, relaxRateLimiting: true);
+        DevelopmentFactory = new CatalogApiFactory(sender: DevelopmentSender, environment: "Development", relaxRateLimiting: true);
+    }
+
+    public Task InitializeAsync() => Task.CompletedTask;
+
+    public async Task DisposeAsync()
+    {
+        await Factory.DisposeAsync();
+        await DevelopmentFactory.DisposeAsync();
+    }
+}
+
+[Collection(CatalogContractCollection.Name)]
+public sealed class HttpContractTests(HttpContractFixture fixture)
 {
     private static readonly Guid Id = RecordingSender.ProductId;
     private static readonly Guid ChildId = Guid.Parse("22222222-2222-2222-2222-222222222222");
@@ -73,8 +102,9 @@ public sealed class HttpContractTests
     public async Task Routes_dispatch_existing_contracts_and_return_unwrapped_results(
         string method, string path, object? body, object expected, int status, bool etag)
     {
-        var sender = new RecordingSender();
-        await using var factory = new CatalogApiFactory(sender: sender);
+        var sender = fixture.Sender;
+        sender.Reset();
+        var factory = fixture.Factory;
         using var client = path.StartsWith("/api/catalog/admin", StringComparison.Ordinal) ? factory.CreateAdminClient() : factory.CreateClient();
         using var request = new HttpRequestMessage(new HttpMethod(method), path);
         if (body is not null) request.Content = JsonContent.Create(body);
@@ -103,8 +133,9 @@ public sealed class HttpContractTests
     [InlineData("\"AAAAAAAAAAE=\", \"AAAAAAAAAAI=\"", 400)]
     public async Task Invalid_preconditions_short_circuit_before_body_binding_or_dispatch(string? header, int status)
     {
-        var sender = new RecordingSender();
-        await using var factory = new CatalogApiFactory(sender: sender);
+        var sender = fixture.Sender;
+        sender.Reset();
+        var factory = fixture.Factory;
         using var client = factory.CreateAdminClient();
         using var request = new HttpRequestMessage(HttpMethod.Put, Product)
         {
@@ -119,8 +150,9 @@ public sealed class HttpContractTests
     [Fact]
     public async Task Multiple_header_values_are_rejected()
     {
-        var sender = new RecordingSender();
-        await using var factory = new CatalogApiFactory(sender: sender);
+        var sender = fixture.Sender;
+        sender.Reset();
+        var factory = fixture.Factory;
         using var client = factory.CreateAdminClient();
         using var request = new HttpRequestMessage(HttpMethod.Delete, Product);
         request.Headers.TryAddWithoutValidation("If-Match", ["\"AAAAAAAAAAE=\"", "\"AAAAAAAAAAI=\""]);
@@ -136,11 +168,9 @@ public sealed class HttpContractTests
     [InlineData(ErrorKind.Conflict, "catalog.product_sku_taken", 409)]
     public async Task Application_failures_become_problem_details(ErrorKind kind, string code, int status)
     {
-        var sender = new RecordingSender
-        {
-            Handler = (_, _) => Task.FromResult<object>(Result<ProductMutationResult>.Failure(new Error(code, "Rejected", kind, "SKU")))
-        };
-        await using var factory = new CatalogApiFactory(sender: sender);
+        var sender = fixture.Sender;
+        sender.Reset((_, _) => Task.FromResult<object>(Result<ProductMutationResult>.Failure(new Error(code, "Rejected", kind, "SKU"))));
+        var factory = fixture.Factory;
         using var client = factory.CreateAdminClient();
         using var request = new HttpRequestMessage(HttpMethod.Delete, Product);
         request.Headers.TryAddWithoutValidation("If-Match", "\"" + Version + "\"");
@@ -161,8 +191,9 @@ public sealed class HttpContractTests
     [InlineData("PUT", "/api/catalog/admin/products/11111111-1111-1111-1111-111111111111/status", "{}")]
     public async Task Binding_errors_use_the_same_problem_shape(string method, string path, string? body)
     {
-        var sender = new RecordingSender();
-        await using var factory = new CatalogApiFactory(sender: sender);
+        var sender = fixture.Sender;
+        sender.Reset();
+        var factory = fixture.Factory;
         using var client = path.StartsWith("/api/catalog/admin", StringComparison.Ordinal) ? factory.CreateAdminClient() : factory.CreateClient();
         using var request = new HttpRequestMessage(new HttpMethod(method), path);
         if (body is not null) request.Content = new StringContent(body, Encoding.UTF8, "application/json");
@@ -175,8 +206,9 @@ public sealed class HttpContractTests
     [Fact]
     public async Task Unexpected_failures_hide_details_even_in_development()
     {
-        var sender = new RecordingSender { Handler = (_, _) => throw new InvalidOperationException("secret SQL connection details") };
-        await using var factory = new CatalogApiFactory(sender: sender, environment: "Development");
+        var sender = fixture.DevelopmentSender;
+        sender.Reset((_, _) => throw new InvalidOperationException("secret SQL connection details"));
+        var factory = fixture.DevelopmentFactory;
         using var client = factory.CreateAdminClient();
         using var response = await client.GetAsync(Product);
         await AssertProblem(response, 500);
@@ -190,17 +222,15 @@ public sealed class HttpContractTests
     {
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var aborted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var sender = new RecordingSender
+        var sender = fixture.Sender;
+        sender.Reset(async (_, token) =>
         {
-            Handler = async (_, token) =>
-            {
-                entered.SetResult();
-                try { await Task.Delay(Timeout.Infinite, token); }
-                catch (OperationCanceledException) { aborted.SetResult(); throw; }
-                throw new InvalidOperationException();
-            }
-        };
-        await using var factory = new CatalogApiFactory(sender: sender);
+            entered.SetResult();
+            try { await Task.Delay(Timeout.Infinite, token); }
+            catch (OperationCanceledException) { aborted.SetResult(); throw; }
+            throw new InvalidOperationException();
+        });
+        var factory = fixture.Factory;
         using var client = factory.CreateAdminClient();
         using var cancellation = new CancellationTokenSource();
         var response = client.GetAsync(Product, cancellation.Token);
@@ -215,8 +245,8 @@ public sealed class HttpContractTests
     [InlineData("/api/catalog/products/not-a-guid", 404)]
     public async Task Unmatched_routes_use_problem_details(string path, int status)
     {
-        await using var factory = new CatalogApiFactory(sender: new RecordingSender());
-        using var client = factory.CreateClient();
+        fixture.Sender.Reset();
+        using var client = fixture.Factory.CreateClient();
         using var response = await client.GetAsync(path);
         await AssertProblem(response, status);
     }
@@ -232,8 +262,9 @@ public sealed class HttpContractTests
     [Fact]
     public async Task Unsupported_methods_and_content_types_use_problem_details()
     {
-        var sender = new RecordingSender();
-        await using var factory = new CatalogApiFactory(sender: sender);
+        var sender = fixture.Sender;
+        sender.Reset();
+        var factory = fixture.Factory;
         using var client = factory.CreateAdminClient();
         using var unsupportedMethod = await client.PostAsync("/api/catalog/products", null);
         await AssertProblem(unsupportedMethod, 405);
@@ -245,16 +276,16 @@ public sealed class HttpContractTests
     [Fact]
     public async Task Root_is_preserved_and_documentation_is_development_only()
     {
-        await using var production = new CatalogApiFactory(sender: new RecordingSender());
-        using var client = production.CreateClient();
+        fixture.Sender.Reset();
+        using var client = fixture.Factory.CreateClient();
         Assert.Equal("Hello World!", await client.GetStringAsync("/"));
         using var document = await client.GetAsync("/openapi/v1.json");
         Assert.Equal(HttpStatusCode.NotFound, document.StatusCode);
         using var ui = await client.GetAsync("/swagger");
         Assert.Equal(HttpStatusCode.NotFound, ui.StatusCode);
 
-        await using var development = new CatalogApiFactory(sender: new RecordingSender(), environment: "Development");
-        using var developmentClient = development.CreateClient();
+        fixture.DevelopmentSender.Reset();
+        using var developmentClient = fixture.DevelopmentFactory.CreateClient();
         using var swagger = await developmentClient.GetAsync("/swagger/index.html");
         Assert.Equal(HttpStatusCode.OK, swagger.StatusCode);
         var api = await developmentClient.GetFromJsonAsync<JsonElement>("/openapi/v1.json");

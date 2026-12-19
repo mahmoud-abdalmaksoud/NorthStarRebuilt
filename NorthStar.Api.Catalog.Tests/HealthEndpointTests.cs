@@ -1,6 +1,8 @@
 using System.Net;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using NorthStar.Infrastructure.Catalog;
 using NorthStar.Persistence.Catalog;
 using NorthStar.Persistence.Catalog.Tests;
 using NorthStarRebuilt;
@@ -8,7 +10,7 @@ using Xunit;
 
 namespace NorthStar.Api.Catalog.Tests;
 
-public sealed class HealthEndpointTests
+public sealed class HealthEndpointTests(ReusableSqlDatabaseFixture dbFixture) : IClassFixture<ReusableSqlDatabaseFixture>
 {
     [Fact]
     public async Task Initialization_command_rejects_production_before_connecting()
@@ -25,16 +27,27 @@ public sealed class HealthEndpointTests
     [SqlServerFact]
     public async Task Development_initialization_command_applies_migrations_and_exits_without_seeding()
     {
-        await using var fixture = await SqlServerTestDatabase.CreateAsync(initializeSchema: false);
+        var fixture = await dbFixture.GetCleanEmptyDatabaseAsync();
         await Program.Main(
         [
             "--environment", "Development",
             "--ConnectionStrings:Catalog", fixture.ConnectionString,
+            "--DatabaseLogging:Enabled", "false",
+            "--Caching:Redis:Enabled", "false",
+            "--Elasticsearch:Enabled", "false",
+            "--SemanticSearch:Enabled", "false",
+            "--SemanticSearch:EnableBackgroundEmbeddingWorker", "false",
             "--initialize-catalog"
         ]);
 
-        await using var factory = new CatalogApiFactory(fixture.ConnectionString);
-        await using var scope = factory.Services.CreateAsyncScope();
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?> { ["ConnectionStrings:Catalog"] = fixture.ConnectionString })
+            .Build();
+        await using var services = new ServiceCollection()
+            .AddLogging()
+            .AddCatalogInfrastructure(config)
+            .BuildServiceProvider();
+        await using var scope = services.CreateAsyncScope();
         var database = scope.ServiceProvider.GetRequiredService<CatalogDbContext>();
         Assert.Equal(database.Database.GetMigrations(), await database.Database.GetAppliedMigrationsAsync());
         Assert.Equal(0, await database.Products.CountAsync());
@@ -61,7 +74,7 @@ public sealed class HealthEndpointTests
     [SqlServerFact]
     public async Task Readiness_becomes_healthy_after_explicit_migration_without_restarting_host()
     {
-        await using var fixture = await SqlServerTestDatabase.CreateAsync(initializeSchema: false);
+        var fixture = await dbFixture.GetCleanEmptyDatabaseAsync();
         await using var factory = new CatalogApiFactory(fixture.ConnectionString);
         using var client = factory.CreateClient();
         using var before = await client.GetAsync("/health/ready");

@@ -365,6 +365,7 @@ FodyWeavers.xsd
 # Local secrets, environment overrides, keys & database backups
 .env
 .env.*
+!.env.example
 appsettings.*.local.json
 appsettings.Production.json
 *.key

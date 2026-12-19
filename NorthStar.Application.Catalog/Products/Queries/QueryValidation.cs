@@ -13,6 +13,12 @@ public sealed class ProductSearchValidator : AbstractValidator<ProductSearch>
         RuleFor(search => search.BrandId).Must(id => id is null || id != Guid.Empty);
         RuleFor(search => search.CategoryId).Must(id => id is null || id != Guid.Empty);
         RuleFor(search => search.Sort).IsInEnum();
+        RuleFor(search => search.MinPrice).GreaterThanOrEqualTo(0m).When(search => search.MinPrice.HasValue);
+        RuleFor(search => search.MaxPrice).GreaterThanOrEqualTo(0m).When(search => search.MaxPrice.HasValue);
+        RuleFor(search => search.MaxPrice)
+            .GreaterThanOrEqualTo(search => search.MinPrice!.Value)
+            .When(search => search.MinPrice.HasValue && search.MaxPrice.HasValue);
+        RuleFor(search => search.Color).MaximumLength(50);
     }
 }
 

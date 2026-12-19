@@ -14,7 +14,8 @@ using Xunit;
 
 namespace NorthStar.Api.Catalog.Tests;
 
-public sealed class BearerAuthenticationTests
+[Collection(CatalogContractCollection.Name)]
+public sealed class BearerAuthenticationTests(HttpContractFixture fixture)
 {
     private const string SubjectPath = "/api/auth/me";
     private const string AdminPath = "/api/catalog/admin/products";
@@ -24,8 +25,9 @@ public sealed class BearerAuthenticationTests
     [Fact]
     public async Task Bearer_middleware_loads_the_subject_and_enforces_role_authorization()
     {
-        var sender = new RecordingSender();
-        await using var factory = new CatalogApiFactory(sender: sender);
+        var sender = fixture.Sender;
+        sender.Reset();
+        var factory = fixture.Factory;
         using var client = factory.CreateClient();
         var issuer = factory.Services.GetRequiredService<IAccessTokenIssuer>();
 
@@ -62,8 +64,9 @@ public sealed class BearerAuthenticationTests
     [InlineData("tampered")]
     public async Task Invalid_bearer_tokens_are_rejected(string invalidity)
     {
-        var sender = new RecordingSender();
-        await using var factory = new CatalogApiFactory(sender: sender);
+        var sender = fixture.Sender;
+        sender.Reset();
+        var factory = fixture.Factory;
         using var client = factory.CreateClient();
 
         var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
@@ -100,8 +103,9 @@ public sealed class BearerAuthenticationTests
     [Fact]
     public async Task Signed_tokens_without_a_usable_subject_cannot_access_user_or_admin_endpoints()
     {
-        var sender = new RecordingSender();
-        await using var factory = new CatalogApiFactory(sender: sender);
+        var sender = fixture.Sender;
+        sender.Reset();
+        var factory = fixture.Factory;
         using var client = factory.CreateClient();
         var issuer = factory.Services.GetRequiredService<IAccessTokenIssuer>();
         var token = issuer.Issue(" ", Email, [AuthRoles.Admin]);

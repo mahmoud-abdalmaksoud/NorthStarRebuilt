@@ -3,12 +3,13 @@ using System.Text;
 
 namespace NorthStar.Security.Tests;
 
-public sealed class SecurityHeadersAndHostTests
+[Collection(DefaultSecurityApiCollection.Name)]
+public sealed class SecurityHeadersAndHostTests(DefaultSecurityApiFixture shared)
 {
     [Fact]
     public async Task Api_responses_include_hardened_security_headers_and_default_no_store()
     {
-        await using var factory = new SecurityTestApiFactory();
+        var factory = shared.Factory;
         using var client = factory.CreateClient();
 
         using var response = await client.GetAsync("/health/live");
@@ -43,7 +44,7 @@ public sealed class SecurityHeadersAndHostTests
     [Fact]
     public async Task Deeply_nested_json_payload_exceeding_max_depth_is_rejected_with_400()
     {
-        await using var factory = new SecurityTestApiFactory();
+        var factory = shared.Factory;
         using var client = factory.CreateClient();
 
         var nested = new string('[', 45) + "1" + new string(']', 45);

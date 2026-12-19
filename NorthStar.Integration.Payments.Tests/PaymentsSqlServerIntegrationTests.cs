@@ -6,6 +6,7 @@ using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.DependencyInjection;
 using NorthStar.Api.Payments.Controllers;
 using NorthStar.Application.Catalog.Common;
@@ -17,6 +18,7 @@ using NorthStar.Application.Payments.Contracts;
 using NorthStar.Application.Payments.Queries;
 using NorthStar.Domain.Orders.Enums;
 using NorthStar.Infrastructure.Auth;
+using NorthStar.Infrastructure.Payments;
 using NorthStar.Persistence.Cart;
 using NorthStar.Persistence.Catalog;
 using NorthStar.Persistence.Catalog.Tests;
@@ -29,7 +31,70 @@ using PaymentLifecycleStatus = NorthStar.Domain.Payments.Enums.PaymentStatus;
 
 namespace NorthStar.Integration.Payments.Tests;
 
-public sealed class PaymentsSqlServerIntegrationTests
+public sealed class PaymentsSqlServerFixture : IAsyncLifetime
+{
+    private SqlServerTestDatabase? _database;
+    private PaymentsApiFactory? _factory;
+    private bool _schemaMigrated;
+
+    internal SqlServerTestDatabase Database =>
+        _database ?? throw new InvalidOperationException("SQL Server test database is not initialized.");
+
+    internal PaymentsApiFactory Factory =>
+        _factory ?? throw new InvalidOperationException("Payments API factory is not initialized.");
+
+    public async Task InitializeAsync()
+    {
+        if (SqlServerTestDatabase.SkipReason is not null)
+            return;
+
+        _database = await SqlServerTestDatabase.CreateAsync(initializeSchema: false);
+        _factory = new PaymentsApiFactory(_database.ConnectionString, environment: "Development", relaxRateLimiting: true);
+        await EnsureAllMigratedAsync();
+    }
+
+    private async Task EnsureAllMigratedAsync()
+    {
+        if (_schemaMigrated)
+            return;
+
+        await using var scope = Factory.Services.CreateAsyncScope();
+        await scope.ServiceProvider.GetRequiredService<AuthDbContext>().Database.MigrateAsync();
+        await scope.ServiceProvider.GetRequiredService<CatalogDbContext>().Database.MigrateAsync();
+        await scope.ServiceProvider.GetRequiredService<InventoryDbContext>().Database.MigrateAsync();
+        await scope.ServiceProvider.GetRequiredService<CartDbContext>().Database.MigrateAsync();
+        await scope.ServiceProvider.GetRequiredService<OrdersDbContext>().Database.MigrateAsync();
+        await scope.ServiceProvider.GetRequiredService<PaymentsDbContext>().Database.MigrateAsync();
+        _schemaMigrated = true;
+    }
+
+    internal async Task<SqlServerTestDatabase> ResetToEmptySchemaAsync()
+    {
+        await Database.ResetSchemaAsync();
+        _schemaMigrated = false;
+        return Database;
+    }
+
+    internal async Task<PaymentsApiFactory> ResetAndGetFactoryAsync()
+    {
+        await EnsureAllMigratedAsync();
+        await Database.ResetDataAsync();
+        Factory.StubGateway?.ResetCounters();
+        if (Factory.Services.GetService<IMemoryCache>() is MemoryCache memoryCache)
+            memoryCache.Clear();
+        return Factory;
+    }
+
+    public async Task DisposeAsync()
+    {
+        if (_factory is not null)
+            await _factory.DisposeAsync();
+        if (_database is not null)
+            await _database.DisposeAsync();
+    }
+}
+
+public sealed class PaymentsSqlServerIntegrationTests(PaymentsSqlServerFixture shared) : IClassFixture<PaymentsSqlServerFixture>
 {
     private const string ProductsAdminPath = "/api/catalog/admin/products";
     private const string WarehousesPath = "/api/warehouses";
@@ -44,16 +109,24 @@ public sealed class PaymentsSqlServerIntegrationTests
     [SqlServerFact]
     public async Task Development_initialization_and_migration_are_repeatable_and_reversible()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync(initializeSchema: false);
+        var database = await shared.ResetToEmptySchemaAsync();
         await Program.Main(
         [
             "--environment", "Development",
             "--ConnectionStrings:Catalog", database.ConnectionString,
+            "--DatabaseLogging:Enabled", "false",
+            "--Caching:Redis:Enabled", "false",
+            "--Elasticsearch:Enabled", "false",
+            "--SemanticSearch:Enabled", "false",
+            "--SemanticSearch:EnableBackgroundEmbeddingWorker", "false",
             "--initialize-payments"
         ]);
 
-        await using var factory = new PaymentsApiFactory(database.ConnectionString, environment: "Development");
-        await using var scope = factory.Services.CreateAsyncScope();
+        await using var services = new ServiceCollection()
+            .AddLogging()
+            .AddPaymentsInfrastructure(database.ConnectionString)
+            .BuildServiceProvider();
+        await using var scope = services.CreateAsyncScope();
         var payments = scope.ServiceProvider.GetRequiredService<PaymentsDbContext>();
 
         Assert.Equal(payments.Database.GetMigrations(), await payments.Database.GetAppliedMigrationsAsync());
@@ -74,10 +147,7 @@ public sealed class PaymentsSqlServerIntegrationTests
     [SqlServerFact]
     public async Task End_to_end_stripe_checkout_webhook_fulfillment_idempotency_and_refund()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync(initializeSchema: false);
-        await using var factory = new PaymentsApiFactory(database.ConnectionString, environment: "Development");
-
-        await MigrateAllAsync(factory);
+        var factory = await shared.ResetAndGetFactoryAsync();
 
         using var admin = factory.CreateAdminClient();
         using var customer1 = factory.CreateCustomerClient("customer-1");
@@ -225,10 +295,7 @@ public sealed class PaymentsSqlServerIntegrationTests
     [SqlServerFact]
     public async Task Card_decline_expired_session_and_async_payment_failure_release_stock_and_never_mark_paid()
     {
-        await using var database = await SqlServerTestDatabase.CreateAsync(initializeSchema: false);
-        await using var factory = new PaymentsApiFactory(database.ConnectionString, environment: "Development");
-
-        await MigrateAllAsync(factory);
+        var factory = await shared.ResetAndGetFactoryAsync();
 
         using var admin = factory.CreateAdminClient();
         using var customer = factory.CreateCustomerClient("customer-fail");

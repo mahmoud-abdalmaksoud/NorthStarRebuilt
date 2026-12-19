@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -17,11 +18,13 @@ using NorthStar.Infrastructure.Auth;
 using NorthStar.Infrastructure.Auth.Staff;
 using NorthStar.Persistence.Cart;
 using NorthStar.Persistence.Catalog;
+using NorthStar.Persistence.Catalog.Tests;
 using NorthStar.Persistence.Inventory;
 using NorthStar.Persistence.Orders;
 using NorthStar.Persistence.Payments;
 using NorthStar.Persistence.Wishlist;
 using NorthStarRebuilt;
+using Xunit;
 
 namespace NorthStar.Admin.Tests;
 
@@ -33,44 +36,93 @@ internal sealed class MutableTimeProvider(DateTimeOffset initialUtc) : TimeProvi
     public void SetUtcNow(DateTimeOffset utcNow) => _now = utcNow;
 }
 
-internal sealed class AdminApiTestFactory : WebApplicationFactory<Program>
+[CollectionDefinition(Name)]
+public sealed class AdminApiTestCollection : ICollectionFixture<AdminApiTestFactory>
+{
+    public const string Name = "AdminApi";
+}
+
+public sealed class AdminSqlServerFactAttribute : FactAttribute
+{
+    private const string DefaultLocalDbProbe =
+        "Server=(localdb)\\TestDB;Database=master;Integrated Security=True;TrustServerCertificate=True;Connect Timeout=10";
+
+    private static readonly Lazy<bool> AdminLocalDbAvailable = new(() =>
+    {
+        if (!OperatingSystem.IsWindows())
+            return false;
+
+        try
+        {
+            using var connection = new SqlConnection(DefaultLocalDbProbe);
+            connection.Open();
+            return true;
+        }
+        catch (Exception exception) when (exception is SqlException or InvalidOperationException or PlatformNotSupportedException)
+        {
+            return false;
+        }
+    });
+
+    internal static string? SkipReason =>
+        SqlServerTestDatabase.IsRequiredInEnvironment
+        || !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("NORTHSTAR_TEST_SQLSERVER"))
+        || AdminLocalDbAvailable.Value
+            ? null
+            : "SQL Server integration test unavailable: (localdb)\\TestDB cannot be opened. Set NORTHSTAR_TEST_SQLSERVER to a test server connection.";
+
+    public AdminSqlServerFactAttribute() => Skip = SkipReason;
+}
+
+public sealed class AdminApiTestFactory : WebApplicationFactory<Program>, IAsyncLifetime
 {
     private const string DatabasePrefix = "NorthStarAdminTests_";
+    // Anchor the mutable test clock to current UTC (truncated to whole seconds) so HttpClient's
+    // CookieContainer—which checks cookie Expires against real wall-clock DateTime.UtcNow—never
+    // treats freshly issued staff refresh/XSRF cookies as already expired.
+    private static readonly DateTimeOffset InitialClockUtc = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
     private readonly string _databaseName = DatabasePrefix + Guid.NewGuid().ToString("N");
     private readonly string _masterConnectionString;
     private readonly string _connectionString;
     private bool _ownsDatabase;
+    private bool _databaseInitialized;
+    private string? _resetScript;
 
     internal const string JwtIssuer = "NorthStar.AdminTest.Api";
     internal const string CustomerAudience = "NorthStar.AdminTest.Client";
     internal const string StaffAudience = "NorthStar.AdminTest.Admin";
 
     internal string JwtSecretKey { get; } = Convert.ToBase64String(RandomNumberGenerator.GetBytes(32));
-    internal MutableTimeProvider Clock { get; } = new(new DateTimeOffset(2026, 12, 6, 12, 0, 0, TimeSpan.Zero));
+    internal MutableTimeProvider Clock { get; } = new(InitialClockUtc);
     internal string ConnectionString => _connectionString;
 
-    internal AdminApiTestFactory()
+    public AdminApiTestFactory()
     {
         var supplied = Environment.GetEnvironmentVariable("NORTHSTAR_TEST_SQLSERVER");
         var defaultConn = "Server=(localdb)\\TestDB;Database=master;Integrated Security=True;TrustServerCertificate=True;Connect Timeout=60";
         var builder = new SqlConnectionStringBuilder(string.IsNullOrWhiteSpace(supplied) ? defaultConn : supplied);
         builder.InitialCatalog = "master";
+        builder.ConnectTimeout = Math.Max(builder.ConnectTimeout, 60);
+        builder.PoolBlockingPeriod = PoolBlockingPeriod.NeverBlock;
         _masterConnectionString = builder.ConnectionString;
         builder.InitialCatalog = _databaseName;
         _connectionString = builder.ConnectionString;
     }
 
+    public Task InitializeAsync() =>
+        AdminSqlServerFactAttribute.SkipReason is not null
+            ? Task.CompletedTask
+            : InitializeDatabaseAsync();
+
+    Task IAsyncLifetime.DisposeAsync() => DisposeAsync().AsTask();
+
     internal async Task InitializeDatabaseAsync()
     {
-        await using (var conn = new SqlConnection(_masterConnectionString))
-        {
-            await conn.OpenAsync();
-            await using var cmd = conn.CreateCommand();
-            cmd.CommandTimeout = 120;
-            cmd.CommandText = $"CREATE DATABASE [{_databaseName}]";
-            await cmd.ExecuteNonQueryAsync();
-            _ownsDatabase = true;
-        }
+        if (_databaseInitialized)
+            return;
+
+        await SqlServerTestDatabase.CreateDatabaseWithRetryAsync(_masterConnectionString, _databaseName);
+        _ownsDatabase = true;
 
         await using var scope = Services.CreateAsyncScope();
         await scope.ServiceProvider.GetRequiredService<AuthDbContext>().Database.MigrateAsync();
@@ -84,6 +136,27 @@ internal sealed class AdminApiTestFactory : WebApplicationFactory<Program>
 
         var provisioning = scope.ServiceProvider.GetRequiredService<AuthProvisioning>();
         await provisioning.ProvisionRolesAsync(CancellationToken.None);
+        _databaseInitialized = true;
+    }
+
+    internal async Task ResetStateAsync()
+    {
+        await InitializeDatabaseAsync();
+
+        await using var conn = new SqlConnection(_connectionString);
+        await conn.OpenAsync();
+        _resetScript ??= await SqlServerTestDatabase.BuildResetScriptAsync(conn, ["auth.AspNetRoles"]);
+        if (!string.IsNullOrEmpty(_resetScript))
+        {
+            await using var cmd = conn.CreateCommand();
+            cmd.CommandTimeout = 120;
+            cmd.CommandText = _resetScript;
+            await cmd.ExecuteNonQueryAsync();
+        }
+
+        Clock.SetUtcNow(InitialClockUtc);
+        if (Services.GetService<IMemoryCache>() is MemoryCache memoryCache)
+            memoryCache.Clear();
     }
 
     internal async Task<(HttpClient Client, StaffPublicAuthResponse Session, string TotpSecret, CookieContainer Cookies)>
@@ -141,6 +214,12 @@ internal sealed class AdminApiTestFactory : WebApplicationFactory<Program>
         builder.ConfigureHostConfiguration(config => config.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["ConnectionStrings:Catalog"] = _connectionString,
+            ["ConnectionStrings:Redis"] = "",
+            ["Caching:Redis:Enabled"] = "false",
+            ["Elasticsearch:Enabled"] = "false",
+            ["Elasticsearch:AutoIndexOnStartup"] = "false",
+            ["SemanticSearch:Enabled"] = "false",
+            ["SemanticSearch:EnableBackgroundEmbeddingWorker"] = "false",
             ["DatabaseLogging:Enabled"] = "false",
             ["LogRetention:Enabled"] = "false",
             ["Audit:EnableRetentionWorker"] = "false",
@@ -158,6 +237,19 @@ internal sealed class AdminApiTestFactory : WebApplicationFactory<Program>
         builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["ConnectionStrings:Catalog"] = _connectionString,
+            ["ConnectionStrings:Redis"] = "",
+            ["Caching:Redis:Enabled"] = "false",
+            ["Elasticsearch:Enabled"] = "false",
+            ["Elasticsearch:AutoIndexOnStartup"] = "false",
+            ["SemanticSearch:Enabled"] = "false",
+            ["SemanticSearch:EnableBackgroundEmbeddingWorker"] = "false",
+            ["Serilog:MinimumLevel:Default"] = "Warning",
+            ["Serilog:MinimumLevel:Override:NorthStar"] = "Warning",
+            ["Serilog:MinimumLevel:Override:NorthStar.Infrastructure.Caching"] = "Warning",
+            ["Serilog:MinimumLevel:Override:NorthStarRebuilt"] = "Warning",
+            ["Serilog:MinimumLevel:Override:Microsoft.Hosting.Lifetime"] = "Warning",
+            ["Serilog:MinimumLevel:Override:Microsoft.AspNetCore.ResponseCaching.ResponseCachingMiddleware"] = "Warning",
+            ["Serilog:MinimumLevel:Override:Microsoft.Extensions.Caching.Hybrid"] = "Warning",
             ["Jwt:Issuer"] = JwtIssuer,
             ["Jwt:Audience"] = CustomerAudience,
             ["Jwt:SecretKey"] = JwtSecretKey,
@@ -175,7 +267,11 @@ internal sealed class AdminApiTestFactory : WebApplicationFactory<Program>
             ["Orders:EnableBackgroundWorkers"] = "false",
             ["Inventory:EnableBackgroundWorkers"] = "false",
             ["RefreshTokens:EnableCleanupWorker"] = "false",
-            ["Security:RateLimiting:CredentialPermitsPerMinute"] = "500"
+            ["Security:RateLimiting:CredentialPermitsPerMinute"] = "5000",
+            ["Security:RateLimiting:GlobalAuthenticatedPermitsPerMinute"] = "5000",
+            ["Security:RateLimiting:GlobalAnonymousPermitsPerMinute"] = "5000",
+            ["Security:RateLimiting:CheckoutPermitsPerMinute"] = "5000",
+            ["Security:RateLimiting:CatalogSearchPermitsPerMinute"] = "5000"
         }));
         builder.ConfigureServices(services =>
         {
@@ -187,6 +283,10 @@ internal sealed class AdminApiTestFactory : WebApplicationFactory<Program>
     {
         await base.DisposeAsync();
         if (!_ownsDatabase) return;
+        await using (var poolConn = new SqlConnection(_connectionString))
+        {
+            SqlConnection.ClearPool(poolConn);
+        }
         await using var conn = new SqlConnection(_masterConnectionString);
         await conn.OpenAsync();
         await using var cmd = conn.CreateCommand();

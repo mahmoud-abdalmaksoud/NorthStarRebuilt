@@ -34,6 +34,10 @@ public sealed class ProductConfiguration : IEntityTypeConfiguration<Product>
         builder.Property(product => product.DeletedBy).IsRequired(false);
         builder.Property<byte[]>("RowVersion").IsRowVersion();
         builder.HasIndex(product => product.Name);
+        builder.HasIndex(product => new { product.IsFeatured, product.CreatedAt, product.Id })
+            .HasDatabaseName("IX_Products_IsFeatured_CreatedAt_Id_Active")
+            .IsDescending(false, true, false)
+            .HasFilter("[IsDeleted] = 0 AND [IsActive] = 1");
         builder.HasQueryFilter(CatalogQueryFilters.SoftDeletion, product => !product.IsDeleted);
 
         builder.Property<BrandId?>("BrandId").HasConversion(CatalogConverters.BrandId);

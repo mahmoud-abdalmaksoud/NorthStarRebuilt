@@ -1,0 +1,66 @@
+# Root EditorConfig for NorthStarRebuilt
+# Progressive adoption: enforces clean formatting and safety fundamentals
+# without breaking existing code with noisy stylistic build failures.
+root = true
+
+[*]
+charset = utf-8
+end_of_line = lf
+insert_final_newline = true
+trim_trailing_whitespace = true
+indent_style = space
+indent_size = 4
+
+[*.{json,yml,yaml,xml,csproj,props,targets,slnx,config}]
+indent_size = 2
+
+[*.{sh,bash}]
+end_of_line = lf
+indent_size = 2
+
+[Dockerfile*]
+end_of_line = lf
+
+[*.md]
+trim_trailing_whitespace = false
+
+[*.ps1]
+indent_size = 4
+
+[*.cs]
+indent_style = space
+indent_size = 4
+
+# Namespace & using directives
+csharp_style_namespace_declarations = file_scoped:suggestion
+dotnet_sort_system_directives_first = true
+dotnet_separate_import_directive_groups = false
+
+# Nullability & safety
+dotnet_diagnostic.CS8600.severity = warning
+dotnet_diagnostic.CS8602.severity = warning
+dotnet_diagnostic.CS8603.severity = warning
+dotnet_diagnostic.CS8604.severity = warning
+dotnet_diagnostic.CS8618.severity = warning
+
+# Modern C# preferences (suggestions for progressive adoption)
+csharp_prefer_braces = when_multiline:suggestion
+csharp_style_var_for_built_in_types = true:suggestion
+csharp_style_var_when_type_is_apparent = true:suggestion
+csharp_style_expression_bodied_methods = when_on_single_line:suggestion
+csharp_style_pattern_matching_over_is_with_cast_check = true:suggestion
+csharp_style_prefer_is_null_check_over_reference_equality_method = true:suggestion
+
+# Keep high-volume LoggerMessage performance advisories as IDE suggestions during progressive adoption
+# so genuine compiler, nullability, and security warnings remain immediately visible.
+dotnet_diagnostic.CA1848.severity = suggestion
+dotnet_diagnostic.CA1873.severity = suggestion
+
+# Test projects use idiomatic underscore-separated BDD test method names
+[*.Tests/**.cs]
+dotnet_diagnostic.CA1707.severity = none
+
+# Suppress noisy formatting diagnostics in EF Core generated Migrations
+[**/Migrations/*.cs]
+generated_code = true
+dotnet_analyzer_diagnostic.severity = none

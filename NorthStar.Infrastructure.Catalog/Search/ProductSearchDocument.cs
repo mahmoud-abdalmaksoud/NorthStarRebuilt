@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using NorthStar.Application.Catalog.Abstractions;
 using NorthStar.Application.Catalog.Products.Queries;
 
@@ -20,12 +21,25 @@ internal sealed class ProductSearchDocument
     public string? BrandName { get; set; }
     public Guid? CategoryId { get; set; }
     public string? CategoryName { get; set; }
+    public string? ParentCategoryName { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime? DeletedAt { get; set; }
     public string? MainImageUrl { get; set; }
     public bool IsInStock { get; set; }
     public IReadOnlyList<string> Sizes { get; set; } = [];
     public IReadOnlyList<string> Colors { get; set; } = [];
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public float[]? Embedding { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? EmbeddingModel { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? EmbeddingContentHash { get; set; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public DateTime? EmbeddedAt { get; set; }
 
     public static ProductSearchDocument FromSource(ProductIndexDocument source) => new()
     {
@@ -44,6 +58,7 @@ internal sealed class ProductSearchDocument
         BrandName = source.BrandName,
         CategoryId = source.CategoryId,
         CategoryName = source.CategoryName,
+        ParentCategoryName = source.ParentCategoryName,
         CreatedAt = DateTime.SpecifyKind(source.CreatedAt, DateTimeKind.Utc),
         DeletedAt = source.DeletedAt.HasValue ? DateTime.SpecifyKind(source.DeletedAt.Value, DateTimeKind.Utc) : null,
         MainImageUrl = source.MainImageUrl,

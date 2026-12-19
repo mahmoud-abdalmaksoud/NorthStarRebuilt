@@ -14,7 +14,8 @@ using Xunit;
 
 namespace NorthStar.Infrastructure.Auth.Tests;
 
-public sealed class IdentityFoundationTests
+[Collection(AuthSqlCollection.Name)]
+public sealed class IdentityFoundationTests(AuthUseCaseFixture shared)
 {
     private const string Password = "A-long-test-password-123!";
 
@@ -48,7 +49,7 @@ public sealed class IdentityFoundationTests
     [SqlServerFact]
     public async Task Auth_migrates_over_existing_catalog_data_and_roles_can_be_provisioned_repeatedly()
     {
-        await using var fixture = await SqlServerTestDatabase.CreateAsync(initializeSchema: false);
+        var fixture = await shared.ResetToEmptySchemaAsync();
         await using var provider = CreateProvider(fixture.ConnectionString);
         await using var scope = provider.CreateAsyncScope();
         var catalog = scope.ServiceProvider.GetRequiredService<CatalogDbContext>();
@@ -82,7 +83,15 @@ public sealed class IdentityFoundationTests
             var roles = operation.ServiceProvider.GetRequiredService<AuthProvisioning>();
             await roles.ProvisionRolesAsync(CancellationToken.None);
         }));
-        await Program.Main(["--ConnectionStrings:Catalog", fixture.ConnectionString, "--provision-auth-roles"]);
+        await Program.Main([
+            "--ConnectionStrings:Catalog", fixture.ConnectionString,
+            "--DatabaseLogging:Enabled", "false",
+            "--Caching:Redis:Enabled", "false",
+            "--Elasticsearch:Enabled", "false",
+            "--SemanticSearch:Enabled", "false",
+            "--SemanticSearch:EnableBackgroundEmbeddingWorker", "false",
+            "--provision-auth-roles"
+        ]);
 
         var seededRoles = await auth.Roles.OrderBy(role => role.Name).Select(role => role.Name).ToArrayAsync();
         Assert.Collection(seededRoles,
@@ -94,7 +103,7 @@ public sealed class IdentityFoundationTests
     [SqlServerFact]
     public async Task Operator_creation_enforces_password_rules_hashes_credentials_and_rejects_existing_accounts()
     {
-        await using var fixture = await SqlServerTestDatabase.CreateAsync(initializeSchema: false);
+        var fixture = await shared.ResetToEmptySchemaAsync();
         await using var provider = CreateProvider(fixture.ConnectionString);
         await using var scope = provider.CreateAsyncScope();
         var services = scope.ServiceProvider;

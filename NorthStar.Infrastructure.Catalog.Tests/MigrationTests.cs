@@ -10,12 +10,12 @@ using Xunit;
 
 namespace NorthStar.Infrastructure.Catalog.Tests;
 
-public sealed class MigrationTests
+public sealed class MigrationTests(ReusableSqlDatabaseFixture dbFixture) : IClassFixture<ReusableSqlDatabaseFixture>
 {
     [SqlServerFact]
     public async Task Fresh_database_migrates_round_trips_an_aggregate_and_repeated_migration_preserves_data()
     {
-        await using var fixture = await SqlServerTestDatabase.CreateAsync(initializeSchema: false);
+        var fixture = await dbFixture.GetCleanEmptyDatabaseAsync();
         await using var provider = InfrastructureTests.CreateProvider(fixture.ConnectionString);
         var health = provider.GetRequiredService<HealthCheckService>();
         Assert.Equal(HealthStatus.Unhealthy, (await health.CheckHealthAsync()).Status);
@@ -46,7 +46,7 @@ public sealed class MigrationTests
     [SqlServerFact]
     public async Task EnsureCreated_database_requires_explicit_baselining_and_retains_its_data()
     {
-        await using var fixture = await SqlServerTestDatabase.CreateAsync();
+        var fixture = await dbFixture.GetCleanCatalogDatabaseAsync();
         await using var provider = InfrastructureTests.CreateProvider(fixture.ConnectionString);
         await using var scope = provider.CreateAsyncScope();
         var database = scope.ServiceProvider.GetRequiredService<CatalogDbContext>();
@@ -78,7 +78,7 @@ public sealed class MigrationTests
     [SqlServerFact]
     public async Task Readiness_rejects_unknown_history_and_initial_migration_can_be_rolled_back()
     {
-        await using var fixture = await SqlServerTestDatabase.CreateAsync(initializeSchema: false);
+        var fixture = await dbFixture.GetCleanEmptyDatabaseAsync();
         await using var provider = InfrastructureTests.CreateProvider(fixture.ConnectionString);
         await using var scope = provider.CreateAsyncScope();
         var database = scope.ServiceProvider.GetRequiredService<CatalogDbContext>();

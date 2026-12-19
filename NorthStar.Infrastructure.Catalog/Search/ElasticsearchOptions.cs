@@ -16,6 +16,7 @@ public sealed class ElasticsearchOptions
     public int NumberOfShards { get; set; } = 1;
     public int NumberOfReplicas { get; set; } = 0;
     public bool AutoIndexOnStartup { get; set; } = true;
+    public bool RetainPreviousIndexOnReindex { get; set; } = true;
 }
 
 internal sealed class ElasticsearchOptionsValidator : IValidateOptions<ElasticsearchOptions>

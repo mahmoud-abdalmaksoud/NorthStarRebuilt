@@ -16,6 +16,7 @@ using NorthStar.Application.Common.Security;
 using NorthStar.Application.Payments;
 using NorthStar.Application.Payments.Abstractions;
 using NorthStar.Infrastructure.Payments.Stripe;
+using NorthStar.Persistence.Catalog.Tests;
 using NorthStarRebuilt;
 
 namespace NorthStar.Integration.Payments.Tests;
@@ -24,7 +25,8 @@ internal sealed class PaymentsApiFactory(
     string connectionString = "Server=unused;Database=PaymentsContractTests;Integrated Security=True;TrustServerCertificate=True",
     string environment = "Production",
     string? stripeWebhookSecret = PaymentsApiFactory.DefaultTestWebhookSecret,
-    bool useStubbedOutboundStripeCalls = true) : WebApplicationFactory<Program>
+    bool useStubbedOutboundStripeCalls = true,
+    bool relaxRateLimiting = false) : WebApplicationFactory<Program>
 {
     internal const string DefaultTestWebhookSecret = "whsec_test_integration_signing_secret_987654";
     internal const string JwtIssuer = "NorthStar.Test.Api";
@@ -72,10 +74,18 @@ internal sealed class PaymentsApiFactory(
 
     protected override IHost CreateHost(IHostBuilder builder)
     {
+        SqlServerTestDatabase.EnsureHeavyProcessSlot();
+
         builder.ConfigureHostConfiguration(configuration => configuration.AddInMemoryCollection(
             new Dictionary<string, string?>
             {
                 ["ConnectionStrings:Catalog"] = connectionString,
+                ["ConnectionStrings:Redis"] = "",
+                ["Caching:Redis:Enabled"] = "false",
+                ["Elasticsearch:Enabled"] = "false",
+                ["Elasticsearch:AutoIndexOnStartup"] = "false",
+                ["SemanticSearch:Enabled"] = "false",
+                ["SemanticSearch:EnableBackgroundEmbeddingWorker"] = "false",
                 [HostDefaults.EnvironmentKey] = environment,
                 ["Payments:Provider"] = PaymentsOptions.StripeProvider,
                 ["DatabaseLogging:Enabled"] = "false",
@@ -94,9 +104,23 @@ internal sealed class PaymentsApiFactory(
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment(environment);
-        builder.ConfigureAppConfiguration((_, configuration) => configuration.AddInMemoryCollection(
-            new Dictionary<string, string?>
+        builder.ConfigureAppConfiguration((_, configuration) =>
+        {
+            var settings = new Dictionary<string, string?>
             {
+                ["ConnectionStrings:Redis"] = "",
+                ["Caching:Redis:Enabled"] = "false",
+                ["Elasticsearch:Enabled"] = "false",
+                ["Elasticsearch:AutoIndexOnStartup"] = "false",
+                ["SemanticSearch:Enabled"] = "false",
+                ["SemanticSearch:EnableBackgroundEmbeddingWorker"] = "false",
+                ["Serilog:MinimumLevel:Default"] = "Warning",
+                ["Serilog:MinimumLevel:Override:NorthStar"] = "Warning",
+                ["Serilog:MinimumLevel:Override:NorthStar.Infrastructure.Caching"] = "Warning",
+                ["Serilog:MinimumLevel:Override:NorthStarRebuilt"] = "Warning",
+                ["Serilog:MinimumLevel:Override:Microsoft.Hosting.Lifetime"] = "Warning",
+                ["Serilog:MinimumLevel:Override:Microsoft.AspNetCore.ResponseCaching.ResponseCachingMiddleware"] = "Warning",
+                ["Serilog:MinimumLevel:Override:Microsoft.Extensions.Caching.Hybrid"] = "Warning",
                 ["Jwt:Issuer"] = JwtIssuer,
                 ["Jwt:Audience"] = JwtAudience,
                 ["Jwt:SecretKey"] = JwtSecretKey,
@@ -112,7 +136,19 @@ internal sealed class PaymentsApiFactory(
                 ["Inventory:EnableBackgroundWorkers"] = "false",
                 ["RefreshTokens:EnableCleanupWorker"] = "false",
                 ["Payments:Stripe:WebhookSecret"] = stripeWebhookSecret
-            }));
+            };
+            if (relaxRateLimiting)
+            {
+                settings["Security:RateLimiting:GlobalAuthenticatedPermitsPerMinute"] = "10000";
+                settings["Security:RateLimiting:GlobalAnonymousPermitsPerMinute"] = "10000";
+                settings["Security:RateLimiting:CredentialPermitsPerMinute"] = "10000";
+                settings["Security:RateLimiting:CheckoutPermitsPerMinute"] = "10000";
+                settings["Security:RateLimiting:CatalogSearchPermitsPerMinute"] = "10000";
+                settings["Security:RateLimiting:WebhookPermitsPerMinute"] = "10000";
+                settings["Security:RateLimiting:HealthProbePermitsPerMinute"] = "10000";
+            }
+            configuration.AddInMemoryCollection(settings);
+        });
 
         builder.ConfigureServices(services =>
         {
@@ -172,6 +208,13 @@ internal sealed class StubbedOutboundStripeGateway(
     public int CreateSessionCalls { get; private set; }
     public int ExpireSessionCalls { get; private set; }
     public int RefundCalls { get; private set; }
+
+    public void ResetCounters()
+    {
+        CreateSessionCalls = 0;
+        ExpireSessionCalls = 0;
+        RefundCalls = 0;
+    }
 
     public Task<Result<CheckoutSessionResult>> CreateCheckoutSessionAsync(
         CreateCheckoutSessionRequest request, CancellationToken cancellationToken)

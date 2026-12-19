@@ -1,9 +1,32 @@
 <Project>
   <PropertyGroup>
+    <!-- Reproducible & deterministic builds -->
+    <Deterministic>true</Deterministic>
+    <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
+
+    <!-- Progressive Roslyn static analysis (warnings surfaced without breaking legacy code) -->
+    <AnalysisLevel>latest-recommended</AnalysisLevel>
+
     <!-- .NET 10 Supply Chain Security: audit direct & transitive packages and fail builds on High/Critical advisories -->
     <NuGetAudit>true</NuGetAudit>
     <NuGetAuditMode>all</NuGetAuditMode>
     <NuGetAuditLevel>moderate</NuGetAuditLevel>
     <WarningsAsErrors>$(WarningsAsErrors);NU1903;NU1904</WarningsAsErrors>
+
+    <!-- Reproducible NuGet restore via committed packages.lock.json (enforced in CI with locked mode) -->
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(IsTestProject)' == 'true'">
+    <!-- Use Workstation GC in test hosts so parallel testhost processes do not each allocate N-core Server GC heaps and thrash RAM/swap. -->
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
+    <RetainVMGarbageCollection>false</RetainVMGarbageCollection>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(IsTestProject)' == 'true'">
+    <!-- Cross-platform code coverage collector (Cobertura) for all test projects -->
+    <PackageReference Include="coverlet.collector" Version="10.1.1">
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+      <PrivateAssets>all</PrivateAssets>
+    </PackageReference>
+  </ItemGroup>
 </Project>

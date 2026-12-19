@@ -13,16 +13,26 @@ using Xunit;
 
 namespace NorthStar.Api.Catalog.Tests;
 
-public sealed class DatabaseHealthCheckTests
+public sealed class UnreachableDatabaseApiFixture : IAsyncLifetime
 {
-    private const string UnreachableConnection =
+    internal const string UnreachableConnection =
         "Server=127.0.0.1,1;Database=HealthCheckTests;User ID=health-probe-user;Password=super-secret-do-not-disclose;Connect Timeout=1;ConnectRetryCount=0;TrustServerCertificate=True";
 
+    internal CatalogApiFactory Factory { get; } = new(UnreachableConnection, relaxRateLimiting: true);
+
+    public Task InitializeAsync() => Task.CompletedTask;
+    public Task DisposeAsync() => Factory.DisposeAsync().AsTask();
+}
+
+public sealed class DatabaseHealthCheckTests(UnreachableDatabaseApiFixture unreachable, ReusableSqlDatabaseFixture dbFixture)
+    : IClassFixture<UnreachableDatabaseApiFixture>, IClassFixture<ReusableSqlDatabaseFixture>
+{
+    private const string UnreachableConnection = UnreachableDatabaseApiFixture.UnreachableConnection;
+
     [Fact]
-    public async Task Health_check_registrations_include_database_with_expected_tags_and_no_duplicates()
+    public void Health_check_registrations_include_database_with_expected_tags_and_no_duplicates()
     {
-        await using var factory = new CatalogApiFactory(UnreachableConnection);
-        var options = factory.Services.GetRequiredService<IOptions<HealthCheckServiceOptions>>().Value;
+        var options = unreachable.Factory.Services.GetRequiredService<IOptions<HealthCheckServiceOptions>>().Value;
 
         var names = options.Registrations.Select(registration => registration.Name).ToArray();
         Assert.Equal(names.Length, names.Distinct(StringComparer.OrdinalIgnoreCase).Count());
@@ -36,8 +46,7 @@ public sealed class DatabaseHealthCheckTests
     [Fact]
     public async Task Api_health_returns_503_and_safe_json_when_database_is_unavailable()
     {
-        await using var factory = new CatalogApiFactory(UnreachableConnection);
-        using var client = factory.CreateClient();
+        using var client = unreachable.Factory.CreateClient();
 
         using var response = await client.GetAsync("/api/health");
         var body = await response.Content.ReadAsStringAsync();
@@ -66,7 +75,7 @@ public sealed class DatabaseHealthCheckTests
     [SqlServerFact]
     public async Task Api_health_returns_200_and_structured_json_when_database_is_available()
     {
-        await using var fixture = await SqlServerTestDatabase.CreateAsync(initializeSchema: false);
+        var fixture = await dbFixture.GetCleanEmptyDatabaseAsync();
         await using var factory = new CatalogApiFactory(fixture.ConnectionString);
 
         await using (var scope = factory.Services.CreateAsyncScope())
@@ -99,8 +108,7 @@ public sealed class DatabaseHealthCheckTests
     {
         var nonReadyInvocations = 0;
 
-        await using var baseFactory = new CatalogApiFactory(UnreachableConnection);
-        await using var healthyFactory = baseFactory.WithWebHostBuilder(builder =>
+        await using var healthyFactory = unreachable.Factory.WithWebHostBuilder(builder =>
             builder.ConfigureServices(services =>
             {
                 services.PostConfigure<HealthCheckServiceOptions>(options =>
@@ -146,7 +154,7 @@ public sealed class DatabaseHealthCheckTests
             AssertValidDuration(check.GetProperty("duration").GetString());
         }
 
-        await using var degradedFactory = baseFactory.WithWebHostBuilder(builder =>
+        await using var degradedFactory = unreachable.Factory.WithWebHostBuilder(builder =>
             builder.ConfigureServices(services =>
             {
                 services.PostConfigure<HealthCheckServiceOptions>(options =>
@@ -236,7 +244,7 @@ public sealed class DatabaseHealthCheckTests
     [SqlServerFact]
     public async Task DatabaseHealthCheck_returns_healthy_for_reachable_database_without_querying_tables()
     {
-        await using var fixture = await SqlServerTestDatabase.CreateAsync(initializeSchema: false);
+        var fixture = await dbFixture.GetCleanEmptyDatabaseAsync();
         await using var dbContext = fixture.CreateContext();
         var logger = new RecordingLogger<DatabaseHealthCheck>();
         var healthCheck = new DatabaseHealthCheck(dbContext, logger);

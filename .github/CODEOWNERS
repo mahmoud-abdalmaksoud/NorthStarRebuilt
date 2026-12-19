@@ -1,0 +1,42 @@
+# CODEOWNERS for NorthStarRebuilt
+# Ownership uses the verified repository owner account (@mahmoud-abdalmaksoud).
+# Update entries with GitHub teams if the repository is later moved to an organization.
+
+# Default owner
+* @mahmoud-abdalmaksoud
+
+# CI/CD workflows & repository governance
+/.github/ @mahmoud-abdalmaksoud
+/scripts/ci/ @mahmoud-abdalmaksoud
+
+# Build, SDK, and dependency supply chain configuration
+/global.json @mahmoud-abdalmaksoud
+/Directory.Build.props @mahmoud-abdalmaksoud
+/NuGet.config @mahmoud-abdalmaksoud
+/.config/dotnet-tools.json @mahmoud-abdalmaksoud
+/.editorconfig @mahmoud-abdalmaksoud
+/.gitattributes @mahmoud-abdalmaksoud
+
+# Containerization
+/Dockerfile @mahmoud-abdalmaksoud
+/.dockerignore @mahmoud-abdalmaksoud
+/docker-compose.yml @mahmoud-abdalmaksoud
+/docker-entrypoint.sh @mahmoud-abdalmaksoud
+/docker/ @mahmoud-abdalmaksoud
+
+# Security-critical modules (Authentication, Authorization, Admin RBAC, Payments)
+/NorthStar.Api.Auth/ @mahmoud-abdalmaksoud
+/NorthStar.Application.Auth/ @mahmoud-abdalmaksoud
+/NorthStar.Infrastructure.Auth/ @mahmoud-abdalmaksoud
+/NorthStar.Api.Admin/ @mahmoud-abdalmaksoud
+/NorthStar.Infrastructure.Admin/ @mahmoud-abdalmaksoud
+/NorthStar.Api.Payments/ @mahmoud-abdalmaksoud
+/NorthStar.Application.Payments/ @mahmoud-abdalmaksoud
+/NorthStar.Infrastructure.Payments/ @mahmoud-abdalmaksoud
+/NorthStar.Persistence.Payments/ @mahmoud-abdalmaksoud
+/NorthStarRebuilt/Authentication/ @mahmoud-abdalmaksoud
+/NorthStarRebuilt/Security/ @mahmoud-abdalmaksoud
+/NorthStar.Security.Tests/ @mahmoud-abdalmaksoud
+
+# Database schemas & EF Core migrations
+/**/Migrations/ @mahmoud-abdalmaksoud

@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using Microsoft.EntityFrameworkCore;
 using NorthStar.Application.Catalog.Abstractions;
 
@@ -9,6 +10,46 @@ internal sealed class ProductSearchSource(CatalogDbContext context) : IProductSe
     {
         var products = await QueryActiveProducts(productId: null).ToListAsync(cancellationToken);
         return await HydrateAsync(products, cancellationToken);
+    }
+
+    public async IAsyncEnumerable<IReadOnlyList<ProductIndexDocument>> StreamActiveBatchesAsync(
+        int batchSize,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        var pageSize = Math.Clamp(batchSize, 1, 500);
+        Guid? lastId = null;
+
+        while (true)
+        {
+            var baseQuery = QueryActiveProductsOrderedById(lastId).Take(pageSize);
+            var rows = await baseQuery.ToListAsync(cancellationToken);
+            if (rows.Count == 0)
+                yield break;
+
+            lastId = rows[^1].Id;
+            var hydrated = await HydrateAsync(rows, cancellationToken);
+            if (hydrated.Count > 0)
+                yield return hydrated;
+
+            if (rows.Count < pageSize)
+                yield break;
+        }
+    }
+
+    public async Task<IReadOnlyList<Guid>> GetActiveIdsByCategoryAsync(Guid categoryId, CancellationToken cancellationToken = default)
+    {
+        var childCategoryIds = await context.CategoryRows.AsNoTracking()
+            .Where(c => c.ParentCategoryId == categoryId)
+            .Select(c => c.Id)
+            .ToListAsync(cancellationToken);
+
+        var targetCategories = new HashSet<Guid>(childCategoryIds) { categoryId };
+
+        return await context.ProductRows.AsNoTracking()
+            .Where(p => p.IsActive && p.CategoryId.HasValue && targetCategories.Contains(p.CategoryId.Value))
+            .OrderBy(p => p.Id)
+            .Select(p => p.Id)
+            .ToListAsync(cancellationToken);
     }
 
     public async Task<ProductIndexDocument?> GetActiveByIdAsync(Guid productId, CancellationToken cancellationToken = default)
@@ -29,12 +70,29 @@ internal sealed class ProductSearchSource(CatalogDbContext context) : IProductSe
 
         var images = context.ImageRows.AsNoTracking();
 
+        return ProjectBase(products, images).OrderByDescending(p => p.CreatedAt).ThenBy(p => p.Id);
+    }
+
+    private IQueryable<BaseProductProjection> QueryActiveProductsOrderedById(Guid? afterId)
+    {
+        var products = context.ProductRows.AsNoTracking().Where(p => p.IsActive);
+        if (afterId.HasValue)
+            products = products.Where(p => p.Id.CompareTo(afterId.Value) > 0);
+
+        var images = context.ImageRows.AsNoTracking();
+        return ProjectBase(products, images).OrderBy(p => p.Id);
+    }
+
+    private IQueryable<BaseProductProjection> ProjectBase(IQueryable<ProductRow> products, IQueryable<ImageRow> images)
+    {
         return from product in products
                join brand in context.BrandRows.AsNoTracking() on product.BrandId equals (Guid?)brand.Id into brands
                from brand in brands.DefaultIfEmpty()
                join category in context.CategoryRows.AsNoTracking() on product.CategoryId equals (Guid?)category.Id into categories
                from category in categories.DefaultIfEmpty()
-               orderby product.CreatedAt descending, product.Id
+               join parentCategory in context.CategoryRows.AsNoTracking()
+                   on (category != null ? category.ParentCategoryId : null) equals (Guid?)parentCategory.Id into parentCategories
+               from parentCategory in parentCategories.DefaultIfEmpty()
                select new BaseProductProjection
                {
                    Id = product.Id,
@@ -51,6 +109,7 @@ internal sealed class ProductSearchSource(CatalogDbContext context) : IProductSe
                    BrandName = brand != null ? brand.Name : null,
                    CategoryId = product.CategoryId,
                    CategoryName = category != null ? category.Name : null,
+                   ParentCategoryName = parentCategory != null ? parentCategory.Name : null,
                    CreatedAt = product.CreatedAt,
                    DeletedAt = product.DeletedAt,
                    MainImageUrl = images
@@ -116,7 +175,8 @@ internal sealed class ProductSearchSource(CatalogDbContext context) : IProductSe
                 row.MainImageUrl,
                 isInStock,
                 sizes,
-                colors);
+                colors,
+                row.ParentCategoryName);
         }).ToArray();
     }
 
@@ -136,6 +196,7 @@ internal sealed class ProductSearchSource(CatalogDbContext context) : IProductSe
         public string? BrandName { get; init; }
         public Guid? CategoryId { get; init; }
         public string? CategoryName { get; init; }
+        public string? ParentCategoryName { get; init; }
         public DateTime CreatedAt { get; init; }
         public DateTime? DeletedAt { get; init; }
         public string? MainImageUrl { get; init; }

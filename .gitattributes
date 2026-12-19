@@ -3,6 +3,20 @@
 ###############################################################################
 * text=auto
 
+# Enforce LF for Linux/CI scripts, Dockerfiles, and workflow definitions
+*.sh text eol=lf
+*.bash text eol=lf
+*.py text eol=lf
+Dockerfile text eol=lf
+Dockerfile.* text eol=lf
+*.yml text eol=lf
+*.yaml text eol=lf
+.editorconfig text eol=lf
+.gitattributes text eol=lf
+.gitignore text eol=lf
+.dockerignore text eol=lf
+global.json text eol=lf
+
 ###############################################################################
 # Set default behavior for command prompt diff.
 #
