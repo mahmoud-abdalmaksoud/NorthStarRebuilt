@@ -24,7 +24,9 @@ internal sealed class CatalogApiFactory(
     string environment = "Production",
     bool useRealAudit = false,
     bool relaxRateLimiting = false,
-    int? defaultRequestTimeoutSeconds = null) : WebApplicationFactory<Program>
+    int? defaultRequestTimeoutSeconds = null,
+    string? redisConnectionString = null,
+    IReadOnlyDictionary<string, string?>? extraSettings = null) : WebApplicationFactory<Program>
 {
     internal const string JwtIssuer = "NorthStar.Test.Api";
     internal const string JwtAudience = "NorthStar.Test.Client";
@@ -68,8 +70,8 @@ internal sealed class CatalogApiFactory(
         var hostSettings = new Dictionary<string, string?>
         {
             ["ConnectionStrings:Catalog"] = connectionString,
-            ["ConnectionStrings:Redis"] = "",
-            ["Caching:Redis:Enabled"] = "false",
+            ["ConnectionStrings:Redis"] = redisConnectionString ?? "",
+            ["Caching:Redis:Enabled"] = redisConnectionString is not null ? "true" : "false",
             ["Elasticsearch:Enabled"] = "false",
             ["Elasticsearch:AutoIndexOnStartup"] = "false",
             ["SemanticSearch:Enabled"] = "false",
@@ -89,6 +91,13 @@ internal sealed class CatalogApiFactory(
         {
             hostSettings["Security:RequestLimits:DefaultRequestTimeoutSeconds"] = defaultRequestTimeoutSeconds.Value.ToString();
         }
+        if (extraSettings is not null)
+        {
+            foreach (var (key, value) in extraSettings)
+            {
+                hostSettings[key] = value;
+            }
+        }
         builder.ConfigureHostConfiguration(configuration => configuration.AddInMemoryCollection(hostSettings));
         return base.CreateHost(builder);
     }
@@ -100,8 +109,8 @@ internal sealed class CatalogApiFactory(
         {
             var settings = new Dictionary<string, string?>
             {
-                ["ConnectionStrings:Redis"] = "",
-                ["Caching:Redis:Enabled"] = "false",
+                ["ConnectionStrings:Redis"] = redisConnectionString ?? "",
+                ["Caching:Redis:Enabled"] = redisConnectionString is not null ? "true" : "false",
                 ["Elasticsearch:Enabled"] = "false",
                 ["Elasticsearch:AutoIndexOnStartup"] = "false",
                 ["SemanticSearch:Enabled"] = "false",
@@ -137,6 +146,13 @@ internal sealed class CatalogApiFactory(
                 settings["Security:RateLimiting:CatalogSearchPermitsPerMinute"] = "10000";
                 settings["Security:RateLimiting:WebhookPermitsPerMinute"] = "10000";
                 settings["Security:RateLimiting:HealthProbePermitsPerMinute"] = "10000";
+            }
+            if (extraSettings is not null)
+            {
+                foreach (var (key, value) in extraSettings)
+                {
+                    settings[key] = value;
+                }
             }
             configuration.AddInMemoryCollection(settings);
         });

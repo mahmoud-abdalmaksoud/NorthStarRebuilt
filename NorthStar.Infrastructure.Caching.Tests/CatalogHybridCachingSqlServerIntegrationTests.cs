@@ -263,12 +263,15 @@ public sealed class CatalogHybridCachingSqlServerIntegrationTests(RedisTestConta
         }
 
         // 1. Healthy Redis + Healthy SQL Server -> 200 Healthy with both checks listed.
-        await using var healthyFactory = baseFactory.WithWebHostBuilder(builder =>
-        {
-            builder.UseSetting("ConnectionStrings:Redis", redis.ConnectionString);
-            builder.UseSetting("Caching:Enabled", "true");
-            builder.UseSetting("Caching:Redis:Enabled", "true");
-        });
+        // Pass Redis settings directly to CatalogApiFactory so they are forwarded into Host Configuration
+        // before WebApplication.CreateBuilder invokes AddNorthStarCaching.
+        await using var healthyFactory = new CatalogApiFactory(
+            fixture.ConnectionString,
+            redisConnectionString: redis.ConnectionString,
+            extraSettings: new Dictionary<string, string?>
+            {
+                ["Caching:Enabled"] = "true"
+            });
 
         using var healthyClient = healthyFactory.CreateClient();
         using var healthyResponse = await healthyClient.GetAsync("/api/health");
@@ -285,15 +288,16 @@ public sealed class CatalogHybridCachingSqlServerIntegrationTests(RedisTestConta
         }
 
         // 2. Unreachable Redis + Healthy SQL Server -> 200 Degraded (API remains available!).
-        await using var degradedFactory = baseFactory.WithWebHostBuilder(builder =>
-        {
-            builder.UseSetting("ConnectionStrings:Redis", "127.0.0.1:1,password=secret-must-not-leak");
-            builder.UseSetting("Caching:Enabled", "true");
-            builder.UseSetting("Caching:Redis:Enabled", "true");
-            builder.UseSetting("Caching:Redis:ConnectTimeoutMilliseconds", "300");
-            builder.UseSetting("Caching:Redis:HealthCheckTimeoutMilliseconds", "400");
-            builder.UseSetting("Caching:Redis:AbortOnConnectFail", "false");
-        });
+        await using var degradedFactory = new CatalogApiFactory(
+            fixture.ConnectionString,
+            redisConnectionString: "127.0.0.1:1,password=secret-must-not-leak",
+            extraSettings: new Dictionary<string, string?>
+            {
+                ["Caching:Enabled"] = "true",
+                ["Caching:Redis:ConnectTimeoutMilliseconds"] = "300",
+                ["Caching:Redis:HealthCheckTimeoutMilliseconds"] = "400",
+                ["Caching:Redis:AbortOnConnectFail"] = "false"
+            });
 
         using var degradedClient = degradedFactory.CreateClient();
         using var degradedResponse = await degradedClient.GetAsync("/api/health");

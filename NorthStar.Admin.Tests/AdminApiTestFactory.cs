@@ -77,7 +77,10 @@ public sealed class AdminSqlServerFactAttribute : FactAttribute
 public sealed class AdminApiTestFactory : WebApplicationFactory<Program>, IAsyncLifetime
 {
     private const string DatabasePrefix = "NorthStarAdminTests_";
-    private static readonly DateTimeOffset InitialClockUtc = new(2026, 12, 6, 12, 0, 0, TimeSpan.Zero);
+    // Anchor the mutable test clock to current UTC (truncated to whole seconds) so HttpClient's
+    // CookieContainer—which checks cookie Expires against real wall-clock DateTime.UtcNow—never
+    // treats freshly issued staff refresh/XSRF cookies as already expired.
+    private static readonly DateTimeOffset InitialClockUtc = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
     private readonly string _databaseName = DatabasePrefix + Guid.NewGuid().ToString("N");
     private readonly string _masterConnectionString;
     private readonly string _connectionString;
