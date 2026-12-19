@@ -66,3 +66,11 @@ updates:
     labels:
       - "dependencies"
       - "docker"
+    ignore:
+      # Keep .NET Docker base images aligned with net10.0 TargetFramework and global.json (10.0.x)
+      - dependency-name: "mcr.microsoft.com/dotnet/*"
+        update-types:
+          - "version-update:semver-major"
+      - dependency-name: "dotnet/*"
+        update-types:
+          - "version-update:semver-major"
