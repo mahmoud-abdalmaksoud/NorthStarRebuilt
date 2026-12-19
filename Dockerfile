@@ -18,7 +18,7 @@ RUN --mount=type=cache,id=northstar-nuget,target=/root/.nuget/packages \
     --no-restore \
     -p:ContinuousIntegrationBuild=true
 
-FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS final
+FROM mcr.microsoft.com/dotnet/aspnet:11.0 AS final
 ARG SOURCE_COMMIT=unknown
 LABEL org.opencontainers.image.source="https://github.com/mahmoud-abdalmaksoud/NorthStarRebuilt" \
       org.opencontainers.image.revision="${SOURCE_COMMIT}" \
