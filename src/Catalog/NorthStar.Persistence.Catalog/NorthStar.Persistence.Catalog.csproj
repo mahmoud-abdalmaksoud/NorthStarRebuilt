@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Dapper" Version="2.1.89" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.14" />
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="6.1.8" />
+    <ProjectReference Include="../../../src/Catalog/NorthStar.Domain.Products/NorthStar.Domain.Catalog.csproj" />
+    <ProjectReference Include="../../../src/Catalog/NorthStar.Application.Catalog/NorthStar.Application.Catalog.csproj" />
+  </ItemGroup>
+
+</Project>

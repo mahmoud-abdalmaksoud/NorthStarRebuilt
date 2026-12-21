@@ -1,85 +1,107 @@
 <Solution>
-  <Folder Name="/Admin/">
-    <Project Path="NorthStar.Api.Admin/NorthStar.Api.Admin.csproj" />
-    <Project Path="NorthStar.Application.Admin/NorthStar.Application.Admin.csproj" />
-    <Project Path="NorthStar.Infrastructure.Admin/NorthStar.Infrastructure.Admin.csproj" />
+  <Folder Name="/src/Admin/">
+    <Project Path="src/Admin/NorthStar.Api.Admin/NorthStar.Api.Admin.csproj" />
+    <Project Path="src/Admin/NorthStar.Application.Admin/NorthStar.Application.Admin.csproj" />
+    <Project Path="src/Admin/NorthStar.Infrastructure.Admin/NorthStar.Infrastructure.Admin.csproj" />
   </Folder>
-  <Folder Name="/Auth/">
-    <Project Path="NorthStar.Api.Auth/NorthStar.Api.Auth.csproj" />
-    <Project Path="NorthStar.Application.Auth/NorthStar.Application.Auth.csproj" />
-    <Project Path="NorthStar.Infrastructure.Auth/NorthStar.Infrastructure.Auth.csproj" />
+  <Folder Name="/src/Auth/">
+    <Project Path="src/Auth/NorthStar.Api.Auth/NorthStar.Api.Auth.csproj" />
+    <Project Path="src/Auth/NorthStar.Application.Auth/NorthStar.Application.Auth.csproj" />
+    <Project Path="src/Auth/NorthStar.Infrastructure.Auth/NorthStar.Infrastructure.Auth.csproj" />
   </Folder>
-  <Folder Name="/Cart/">
-    <Project Path="NorthStar.Api.Cart/NorthStar.Api.Cart.csproj" />
-    <Project Path="NorthStar.Application.Cart/NorthStar.Application.Cart.csproj" />
-    <Project Path="NorthStar.Domain.Cart/NorthStar.Domain.Cart.csproj" />
-    <Project Path="NorthStar.Infrastructure.Cart/NorthStar.Infrastructure.Cart.csproj" />
-    <Project Path="NorthStar.Persistence.Cart/NorthStar.Persistence.Cart.csproj" />
+  <Folder Name="/src/Cart/">
+    <Project Path="src/Cart/NorthStar.Api.Cart/NorthStar.Api.Cart.csproj" />
+    <Project Path="src/Cart/NorthStar.Application.Cart/NorthStar.Application.Cart.csproj" />
+    <Project Path="src/Cart/NorthStar.Domain.Cart/NorthStar.Domain.Cart.csproj" />
+    <Project Path="src/Cart/NorthStar.Infrastructure.Cart/NorthStar.Infrastructure.Cart.csproj" />
+    <Project Path="src/Cart/NorthStar.Persistence.Cart/NorthStar.Persistence.Cart.csproj" />
   </Folder>
-  <Folder Name="/Catalog/">
-    <Project Path="NorthStar.Api.Catalog/NorthStar.Api.Catalog.csproj" />
-    <Project Path="NorthStar.Application.Catalog/NorthStar.Application.Catalog.csproj" />
-    <Project Path="NorthStar.Domain.Products/NorthStar.Domain.Catalog.csproj" />
-    <Project Path="NorthStar.Infrastructure.Catalog/NorthStar.Infrastructure.Catalog.csproj" />
-    <Project Path="NorthStar.Persistence.Catalog/NorthStar.Persistence.Catalog.csproj" />
+  <Folder Name="/src/Catalog/">
+    <Project Path="src/Catalog/NorthStar.Api.Catalog/NorthStar.Api.Catalog.csproj" />
+    <Project Path="src/Catalog/NorthStar.Application.Catalog/NorthStar.Application.Catalog.csproj" />
+    <Project Path="src/Catalog/NorthStar.Domain.Products/NorthStar.Domain.Catalog.csproj" />
+    <Project Path="src/Catalog/NorthStar.Infrastructure.Catalog/NorthStar.Infrastructure.Catalog.csproj" />
+    <Project Path="src/Catalog/NorthStar.Persistence.Catalog/NorthStar.Persistence.Catalog.csproj" />
   </Folder>
-  <Folder Name="/Inventory/">
-    <Project Path="NorthStar.Api.Inventory/NorthStar.Api.Inventory.csproj" />
-    <Project Path="NorthStar.Application.Inventory/NorthStar.Application.Inventory.csproj" />
-    <Project Path="NorthStar.Domain.Inventory/NorthStar.Domain.Inventory.csproj" />
-    <Project Path="NorthStar.Infrastructure.Inventory/NorthStar.Infrastructure.Inventory.csproj" />
-    <Project Path="NorthStar.Persistence.Inventory/NorthStar.Persistence.Inventory.csproj" />
+  <Folder Name="/src/Host/">
+    <Project Path="src/Host/NorthStarRebuilt/NorthStarRebuilt.csproj" />
   </Folder>
-  <Folder Name="/Orders/">
-    <Project Path="NorthStar.Api.Orders/NorthStar.Api.Orders.csproj" />
-    <Project Path="NorthStar.Application.Orders/NorthStar.Application.Orders.csproj" />
-    <Project Path="NorthStar.Domain.Orders/NorthStar.Domain.Orders.csproj" />
-    <Project Path="NorthStar.Infrastructure.Orders/NorthStar.Infrastructure.Orders.csproj" />
-    <Project Path="NorthStar.Persistence.Orders/NorthStar.Persistence.Orders.csproj" />
+  <Folder Name="/src/Inventory/">
+    <Project Path="src/Inventory/NorthStar.Api.Inventory/NorthStar.Api.Inventory.csproj" />
+    <Project Path="src/Inventory/NorthStar.Application.Inventory/NorthStar.Application.Inventory.csproj" />
+    <Project Path="src/Inventory/NorthStar.Domain.Inventory/NorthStar.Domain.Inventory.csproj" />
+    <Project Path="src/Inventory/NorthStar.Infrastructure.Inventory/NorthStar.Infrastructure.Inventory.csproj" />
+    <Project Path="src/Inventory/NorthStar.Persistence.Inventory/NorthStar.Persistence.Inventory.csproj" />
   </Folder>
-  <Folder Name="/Payments/">
-    <Project Path="NorthStar.Api.Payments/NorthStar.Api.Payments.csproj" />
-    <Project Path="NorthStar.Application.Payments/NorthStar.Application.Payments.csproj" />
-    <Project Path="NorthStar.Domain.Payments/NorthStar.Domain.Payments.csproj" />
-    <Project Path="NorthStar.Infrastructure.Payments/NorthStar.Infrastructure.Payments.csproj" />
-    <Project Path="NorthStar.Persistence.Payments/NorthStar.Persistence.Payments.csproj" />
+  <Folder Name="/src/Orders/">
+    <Project Path="src/Orders/NorthStar.Api.Orders/NorthStar.Api.Orders.csproj" />
+    <Project Path="src/Orders/NorthStar.Application.Orders/NorthStar.Application.Orders.csproj" />
+    <Project Path="src/Orders/NorthStar.Domain.Orders/NorthStar.Domain.Orders.csproj" />
+    <Project Path="src/Orders/NorthStar.Infrastructure.Orders/NorthStar.Infrastructure.Orders.csproj" />
+    <Project Path="src/Orders/NorthStar.Persistence.Orders/NorthStar.Persistence.Orders.csproj" />
   </Folder>
-  <Folder Name="/Tests/">
-    <Project Path="NorthStar.Admin.Tests/NorthStar.Admin.Tests.csproj" />
-    <Project Path="NorthStar.Api.Catalog.Tests/NorthStar.Api.Catalog.Tests.csproj" />
-    <Project Path="NorthStar.Application.Auth.Tests/NorthStar.Application.Auth.Tests.csproj" />
-    <Project Path="NorthStar.Application.Cart.Tests/NorthStar.Application.Cart.Tests.csproj" />
-    <Project Path="NorthStar.Application.Catalog.Tests/NorthStar.Application.Catalog.Tests.csproj" />
-    <Project Path="NorthStar.Application.Inventory.Tests/NorthStar.Application.Inventory.Tests.csproj" />
-    <Project Path="NorthStar.Application.Orders.Tests/NorthStar.Application.Orders.Tests.csproj" />
-    <Project Path="NorthStar.Application.Payments.Tests/NorthStar.Application.Payments.Tests.csproj" />
-    <Project Path="NorthStar.Application.Wishlist.Tests/NorthStar.Application.Wishlist.Tests.csproj" />
-    <Project Path="NorthStar.Domain.Cart.Tests/NorthStar.Domain.Cart.Tests.csproj" />
-    <Project Path="NorthStar.Domain.Inventory.Tests/NorthStar.Domain.Inventory.Tests.csproj" />
-    <Project Path="NorthStar.Domain.Orders.Tests/NorthStar.Domain.Orders.Tests.csproj" />
-    <Project Path="NorthStar.Domain.Payments.Tests/NorthStar.Domain.Payments.Tests.csproj" />
-    <Project Path="NorthStar.Domain.Products.Tests/NorthStar.Domain.Products.Tests.csproj" />
-    <Project Path="NorthStar.Domain.Wishlist.Tests/NorthStar.Domain.Wishlist.Tests.csproj" />
-    <Project Path="NorthStar.Infrastructure.Auth.Tests/NorthStar.Infrastructure.Auth.Tests.csproj" />
-    <Project Path="NorthStar.Infrastructure.Caching.Tests/NorthStar.Infrastructure.Caching.Tests.csproj" />
-    <Project Path="NorthStar.Infrastructure.Catalog.Tests/NorthStar.Infrastructure.Catalog.Tests.csproj" />
-    <Project Path="NorthStar.Integration.Cart.Tests/NorthStar.Integration.Cart.Tests.csproj" />
-    <Project Path="NorthStar.Integration.Inventory.Tests/NorthStar.Integration.Inventory.Tests.csproj" />
-    <Project Path="NorthStar.Integration.Orders.Tests/NorthStar.Integration.Orders.Tests.csproj" />
-    <Project Path="NorthStar.Integration.Payments.Tests/NorthStar.Integration.Payments.Tests.csproj" />
-    <Project Path="NorthStar.Integration.Wishlist.Tests/NorthStar.Integration.Wishlist.Tests.csproj" />
-    <Project Path="NorthStar.Persistence.Catalog.Tests/NorthStar.Persistence.Catalog.Tests.csproj" />
-    <Project Path="NorthStar.Security.Tests/NorthStar.Security.Tests.csproj" />
+  <Folder Name="/src/Payments/">
+    <Project Path="src/Payments/NorthStar.Api.Payments/NorthStar.Api.Payments.csproj" />
+    <Project Path="src/Payments/NorthStar.Application.Payments/NorthStar.Application.Payments.csproj" />
+    <Project Path="src/Payments/NorthStar.Domain.Payments/NorthStar.Domain.Payments.csproj" />
+    <Project Path="src/Payments/NorthStar.Infrastructure.Payments/NorthStar.Infrastructure.Payments.csproj" />
+    <Project Path="src/Payments/NorthStar.Persistence.Payments/NorthStar.Persistence.Payments.csproj" />
   </Folder>
-  <Folder Name="/Wishlist/">
-    <Project Path="NorthStar.Api.Wishlist/NorthStar.Api.Wishlist.csproj" />
-    <Project Path="NorthStar.Application.Wishlist/NorthStar.Application.Wishlist.csproj" />
-    <Project Path="NorthStar.Domain.Wishlist/NorthStar.Domain.Wishlist.csproj" />
-    <Project Path="NorthStar.Infrastructure.Wishlist/NorthStar.Infrastructure.Wishlist.csproj" />
-    <Project Path="NorthStar.Persistence.Wishlist/NorthStar.Persistence.Wishlist.csproj" />
+  <Folder Name="/src/Shared/">
+    <Project Path="src/Shared/NorthStar.Api.Common/NorthStar.Api.Common.csproj" />
+    <Project Path="src/Shared/NorthStar.Application.Common/NorthStar.Application.Common.csproj" />
+    <Project Path="src/Shared/NorthStar.Infrastructure.Caching/NorthStar.Infrastructure.Caching.csproj" />
   </Folder>
-  <Project Path="NorthStar.Api.Common/NorthStar.Api.Common.csproj" />
-  <Project Path="NorthStar.Application.Common/NorthStar.Application.Common.csproj" />
-  <Project Path="NorthStar.Infrastructure.Caching/NorthStar.Infrastructure.Caching.csproj" />
-  <Project Path="NorthStarRebuilt/NorthStarRebuilt.csproj" />
+  <Folder Name="/src/Wishlist/">
+    <Project Path="src/Wishlist/NorthStar.Api.Wishlist/NorthStar.Api.Wishlist.csproj" />
+    <Project Path="src/Wishlist/NorthStar.Application.Wishlist/NorthStar.Application.Wishlist.csproj" />
+    <Project Path="src/Wishlist/NorthStar.Domain.Wishlist/NorthStar.Domain.Wishlist.csproj" />
+    <Project Path="src/Wishlist/NorthStar.Infrastructure.Wishlist/NorthStar.Infrastructure.Wishlist.csproj" />
+    <Project Path="src/Wishlist/NorthStar.Persistence.Wishlist/NorthStar.Persistence.Wishlist.csproj" />
+  </Folder>
+  <Folder Name="/tests/Admin/">
+    <Project Path="tests/Admin/NorthStar.Admin.Tests/NorthStar.Admin.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tests/Auth/">
+    <Project Path="tests/Auth/NorthStar.Application.Auth.Tests/NorthStar.Application.Auth.Tests.csproj" />
+    <Project Path="tests/Auth/NorthStar.Infrastructure.Auth.Tests/NorthStar.Infrastructure.Auth.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tests/Cart/">
+    <Project Path="tests/Cart/NorthStar.Application.Cart.Tests/NorthStar.Application.Cart.Tests.csproj" />
+    <Project Path="tests/Cart/NorthStar.Domain.Cart.Tests/NorthStar.Domain.Cart.Tests.csproj" />
+    <Project Path="tests/Cart/NorthStar.Integration.Cart.Tests/NorthStar.Integration.Cart.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tests/Catalog/">
+    <Project Path="tests/Catalog/NorthStar.Api.Catalog.Tests/NorthStar.Api.Catalog.Tests.csproj" />
+    <Project Path="tests/Catalog/NorthStar.Application.Catalog.Tests/NorthStar.Application.Catalog.Tests.csproj" />
+    <Project Path="tests/Catalog/NorthStar.Domain.Products.Tests/NorthStar.Domain.Products.Tests.csproj" />
+    <Project Path="tests/Catalog/NorthStar.Infrastructure.Catalog.Tests/NorthStar.Infrastructure.Catalog.Tests.csproj" />
+    <Project Path="tests/Catalog/NorthStar.Persistence.Catalog.Tests/NorthStar.Persistence.Catalog.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tests/Inventory/">
+    <Project Path="tests/Inventory/NorthStar.Application.Inventory.Tests/NorthStar.Application.Inventory.Tests.csproj" />
+    <Project Path="tests/Inventory/NorthStar.Domain.Inventory.Tests/NorthStar.Domain.Inventory.Tests.csproj" />
+    <Project Path="tests/Inventory/NorthStar.Integration.Inventory.Tests/NorthStar.Integration.Inventory.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tests/Orders/">
+    <Project Path="tests/Orders/NorthStar.Application.Orders.Tests/NorthStar.Application.Orders.Tests.csproj" />
+    <Project Path="tests/Orders/NorthStar.Domain.Orders.Tests/NorthStar.Domain.Orders.Tests.csproj" />
+    <Project Path="tests/Orders/NorthStar.Integration.Orders.Tests/NorthStar.Integration.Orders.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tests/Payments/">
+    <Project Path="tests/Payments/NorthStar.Application.Payments.Tests/NorthStar.Application.Payments.Tests.csproj" />
+    <Project Path="tests/Payments/NorthStar.Domain.Payments.Tests/NorthStar.Domain.Payments.Tests.csproj" />
+    <Project Path="tests/Payments/NorthStar.Integration.Payments.Tests/NorthStar.Integration.Payments.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tests/Security/">
+    <Project Path="tests/Security/NorthStar.Security.Tests/NorthStar.Security.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tests/Shared/">
+    <Project Path="tests/Shared/NorthStar.Infrastructure.Caching.Tests/NorthStar.Infrastructure.Caching.Tests.csproj" />
+  </Folder>
+  <Folder Name="/tests/Wishlist/">
+    <Project Path="tests/Wishlist/NorthStar.Application.Wishlist.Tests/NorthStar.Application.Wishlist.Tests.csproj" />
+    <Project Path="tests/Wishlist/NorthStar.Domain.Wishlist.Tests/NorthStar.Domain.Wishlist.Tests.csproj" />
+    <Project Path="tests/Wishlist/NorthStar.Integration.Wishlist.Tests/NorthStar.Integration.Wishlist.Tests.csproj" />
+  </Folder>
 </Solution>

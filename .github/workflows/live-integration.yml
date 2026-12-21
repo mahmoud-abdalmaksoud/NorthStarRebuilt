@@ -57,8 +57,8 @@ jobs:
 
       - name: Restore & build Payments integration test project
         run: |
-          dotnet restore NorthStar.Integration.Payments.Tests/NorthStar.Integration.Payments.Tests.csproj --locked-mode
-          dotnet build NorthStar.Integration.Payments.Tests/NorthStar.Integration.Payments.Tests.csproj -c Release --no-restore
+          dotnet restore tests/Payments/NorthStar.Integration.Payments.Tests/NorthStar.Integration.Payments.Tests.csproj --locked-mode
+          dotnet build tests/Payments/NorthStar.Integration.Payments.Tests/NorthStar.Integration.Payments.Tests.csproj -c Release --no-restore
 
       - name: Execute Stripe Test Mode smoke test
         run: bash scripts/ci/run-tests.sh live-stripe TestResults/live-stripe
@@ -106,13 +106,13 @@ jobs:
 
       - name: Restore & build Catalog infrastructure test project
         run: |
-          dotnet restore NorthStar.Infrastructure.Catalog.Tests/NorthStar.Infrastructure.Catalog.Tests.csproj --locked-mode
-          dotnet build NorthStar.Infrastructure.Catalog.Tests/NorthStar.Infrastructure.Catalog.Tests.csproj -c Release --no-restore
+          dotnet restore tests/Catalog/NorthStar.Infrastructure.Catalog.Tests/NorthStar.Infrastructure.Catalog.Tests.csproj --locked-mode
+          dotnet build tests/Catalog/NorthStar.Infrastructure.Catalog.Tests/NorthStar.Infrastructure.Catalog.Tests.csproj -c Release --no-restore
 
       - name: Execute Google Gemini connectivity & embedding test
         run: |
           mkdir -p TestResults/live-gemini
-          dotnet test NorthStar.Infrastructure.Catalog.Tests/NorthStar.Infrastructure.Catalog.Tests.csproj \
+          dotnet test tests/Catalog/NorthStar.Infrastructure.Catalog.Tests/NorthStar.Infrastructure.Catalog.Tests.csproj \
             -c Release --no-build --verbosity minimal \
             --filter "FullyQualifiedName~Real_Google_Gemini_connectivity_and_embedding_generation_succeeds" \
             --results-directory TestResults/live-gemini \

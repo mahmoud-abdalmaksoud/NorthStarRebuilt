@@ -8,11 +8,11 @@ COPY . .
 # Enforce the same NuGetAudit policy as Directory.Build.props (moderate + High/Critical as errors)
 # and use --locked-mode for reproducible dependency restoration.
 RUN --mount=type=cache,id=northstar-nuget,target=/root/.nuget/packages \
-    dotnet restore NorthStarRebuilt/NorthStarRebuilt.csproj \
+    dotnet restore src/Host/NorthStarRebuilt/NorthStarRebuilt.csproj \
     --locked-mode
 
 RUN --mount=type=cache,id=northstar-nuget,target=/root/.nuget/packages \
-    dotnet publish NorthStarRebuilt/NorthStarRebuilt.csproj \
+    dotnet publish src/Host/NorthStarRebuilt/NorthStarRebuilt.csproj \
     -c Release \
     -o /app/publish \
     --no-restore \

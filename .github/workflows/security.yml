@@ -67,8 +67,8 @@ jobs:
 
       - name: Build application projects with AnalysisModeSecurity=All (SARIF 2.1)
         run: |
-          dotnet restore NorthStarRebuilt/NorthStarRebuilt.csproj --locked-mode
-          dotnet build NorthStarRebuilt/NorthStarRebuilt.csproj -c Release --no-restore --no-incremental \
+          dotnet restore src/Host/NorthStarRebuilt/NorthStarRebuilt.csproj --locked-mode
+          dotnet build src/Host/NorthStarRebuilt/NorthStarRebuilt.csproj -c Release --no-restore --no-incremental \
             -p:AnalysisModeSecurity=All \
             -p:ErrorLog="obj/security.sarif%2Cversion=2.1"
 
@@ -126,8 +126,8 @@ jobs:
 
       - name: Build application projects for CodeQL analysis
         run: |
-          dotnet restore NorthStarRebuilt/NorthStarRebuilt.csproj --locked-mode
-          dotnet build NorthStarRebuilt/NorthStarRebuilt.csproj -c Release --no-restore
+          dotnet restore src/Host/NorthStarRebuilt/NorthStarRebuilt.csproj --locked-mode
+          dotnet build src/Host/NorthStarRebuilt/NorthStarRebuilt.csproj -c Release --no-restore
 
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
