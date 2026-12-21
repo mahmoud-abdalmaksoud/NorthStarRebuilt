@@ -21,15 +21,15 @@ fi
 # Ordered DbContext manifest: ModuleName|DbContext|MigrationProject
 # Ordering matches docker-entrypoint.sh and cross-module schema initialization dependencies.
 CONTEXTS=(
-  "01-Logging|LoggingDbContext|NorthStarRebuilt"
-  "02-Auth|AuthDbContext|NorthStar.Infrastructure.Auth"
-  "03-Audit|AuditDbContext|NorthStar.Infrastructure.Admin"
-  "04-Catalog|CatalogDbContext|NorthStar.Infrastructure.Catalog"
-  "05-Cart|CartDbContext|NorthStar.Infrastructure.Cart"
-  "06-Wishlist|WishlistDbContext|NorthStar.Infrastructure.Wishlist"
-  "07-Inventory|InventoryDbContext|NorthStar.Infrastructure.Inventory"
-  "08-Orders|OrdersDbContext|NorthStar.Infrastructure.Orders"
-  "09-Payments|PaymentsDbContext|NorthStar.Infrastructure.Payments"
+  "01-Logging|LoggingDbContext|src/Host/NorthStarRebuilt"
+  "02-Auth|AuthDbContext|src/Auth/NorthStar.Infrastructure.Auth"
+  "03-Audit|AuditDbContext|src/Admin/NorthStar.Infrastructure.Admin"
+  "04-Catalog|CatalogDbContext|src/Catalog/NorthStar.Infrastructure.Catalog"
+  "05-Cart|CartDbContext|src/Cart/NorthStar.Infrastructure.Cart"
+  "06-Wishlist|WishlistDbContext|src/Wishlist/NorthStar.Infrastructure.Wishlist"
+  "07-Inventory|InventoryDbContext|src/Inventory/NorthStar.Infrastructure.Inventory"
+  "08-Orders|OrdersDbContext|src/Orders/NorthStar.Infrastructure.Orders"
+  "09-Payments|PaymentsDbContext|src/Payments/NorthStar.Infrastructure.Payments"
 )
 
 mkdir -p "$OUT_DIR"
@@ -45,7 +45,7 @@ if [[ "$MODE" == "check" || "$MODE" == "all" ]]; then
     dotnet ef migrations has-pending-model-changes \
       --context "$ctx" \
       --project "$proj" \
-      --startup-project NorthStarRebuilt \
+      --startup-project src/Host/NorthStarRebuilt \
       --configuration "$CONFIGURATION" \
       --no-build
 
@@ -55,7 +55,7 @@ if [[ "$MODE" == "check" || "$MODE" == "all" ]]; then
       --idempotent \
       --context "$ctx" \
       --project "$proj" \
-      --startup-project NorthStarRebuilt \
+      --startup-project src/Host/NorthStarRebuilt \
       --configuration "$CONFIGURATION" \
       --no-build \
       --output "$script_file"
@@ -80,7 +80,7 @@ if [[ "$MODE" == "apply" || "$MODE" == "all" ]]; then
     dotnet ef database update \
       --context "$ctx" \
       --project "$proj" \
-      --startup-project NorthStarRebuilt \
+      --startup-project src/Host/NorthStarRebuilt \
       --configuration "$CONFIGURATION" \
       --no-build
   done
@@ -92,7 +92,7 @@ if [[ "$MODE" == "apply" || "$MODE" == "all" ]]; then
     dotnet ef database update \
       --context "$ctx" \
       --project "$proj" \
-      --startup-project NorthStarRebuilt \
+      --startup-project src/Host/NorthStarRebuilt \
       --configuration "$CONFIGURATION" \
       --no-build
   done

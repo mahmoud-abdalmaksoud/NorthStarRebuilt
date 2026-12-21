@@ -46,19 +46,19 @@ Invoke-Checked "Release build" {
 }
 
 $fastProjects = @(
-    "NorthStar.Domain.Cart.Tests/NorthStar.Domain.Cart.Tests.csproj",
-    "NorthStar.Domain.Inventory.Tests/NorthStar.Domain.Inventory.Tests.csproj",
-    "NorthStar.Domain.Orders.Tests/NorthStar.Domain.Orders.Tests.csproj",
-    "NorthStar.Domain.Payments.Tests/NorthStar.Domain.Payments.Tests.csproj",
-    "NorthStar.Domain.Products.Tests/NorthStar.Domain.Products.Tests.csproj",
-    "NorthStar.Domain.Wishlist.Tests/NorthStar.Domain.Wishlist.Tests.csproj",
-    "NorthStar.Application.Auth.Tests/NorthStar.Application.Auth.Tests.csproj",
-    "NorthStar.Application.Cart.Tests/NorthStar.Application.Cart.Tests.csproj",
-    "NorthStar.Application.Catalog.Tests/NorthStar.Application.Catalog.Tests.csproj",
-    "NorthStar.Application.Inventory.Tests/NorthStar.Application.Inventory.Tests.csproj",
-    "NorthStar.Application.Orders.Tests/NorthStar.Application.Orders.Tests.csproj",
-    "NorthStar.Application.Payments.Tests/NorthStar.Application.Payments.Tests.csproj",
-    "NorthStar.Application.Wishlist.Tests/NorthStar.Application.Wishlist.Tests.csproj"
+    "tests/Cart/NorthStar.Domain.Cart.Tests/NorthStar.Domain.Cart.Tests.csproj",
+    "tests/Inventory/NorthStar.Domain.Inventory.Tests/NorthStar.Domain.Inventory.Tests.csproj",
+    "tests/Orders/NorthStar.Domain.Orders.Tests/NorthStar.Domain.Orders.Tests.csproj",
+    "tests/Payments/NorthStar.Domain.Payments.Tests/NorthStar.Domain.Payments.Tests.csproj",
+    "tests/Catalog/NorthStar.Domain.Products.Tests/NorthStar.Domain.Products.Tests.csproj",
+    "tests/Wishlist/NorthStar.Domain.Wishlist.Tests/NorthStar.Domain.Wishlist.Tests.csproj",
+    "tests/Auth/NorthStar.Application.Auth.Tests/NorthStar.Application.Auth.Tests.csproj",
+    "tests/Cart/NorthStar.Application.Cart.Tests/NorthStar.Application.Cart.Tests.csproj",
+    "tests/Catalog/NorthStar.Application.Catalog.Tests/NorthStar.Application.Catalog.Tests.csproj",
+    "tests/Inventory/NorthStar.Application.Inventory.Tests/NorthStar.Application.Inventory.Tests.csproj",
+    "tests/Orders/NorthStar.Application.Orders.Tests/NorthStar.Application.Orders.Tests.csproj",
+    "tests/Payments/NorthStar.Application.Payments.Tests/NorthStar.Application.Payments.Tests.csproj",
+    "tests/Wishlist/NorthStar.Application.Wishlist.Tests/NorthStar.Application.Wishlist.Tests.csproj"
 )
 
 Invoke-Checked "Fast unit tests (13 projects)" {
@@ -72,7 +72,7 @@ Invoke-Checked "Fast unit tests (13 projects)" {
                DataCollectionRunSettings.DataCollectors.DataCollector.Configuration.ExcludeByFile="**/Migrations/**/*.cs,**/obj/**/*.cs"
         if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }
-    dotnet test NorthStar.Infrastructure.Catalog.Tests/NorthStar.Infrastructure.Catalog.Tests.csproj `
+    dotnet test tests/Catalog/NorthStar.Infrastructure.Catalog.Tests/NorthStar.Infrastructure.Catalog.Tests.csproj `
         -c $Configuration --no-build --verbosity minimal `
         --filter "Category!=LiveIntegration&FullyQualifiedName!~MigrationTests" `
         --results-directory "TestResults/local/fast/NorthStar.Infrastructure.Catalog.Tests" `
@@ -83,7 +83,7 @@ Invoke-Checked "Fast unit tests (13 projects)" {
 }
 
 Invoke-Checked "Application security regression tests" {
-    dotnet test NorthStar.Security.Tests/NorthStar.Security.Tests.csproj `
+    dotnet test tests/Security/NorthStar.Security.Tests/NorthStar.Security.Tests.csproj `
         -c $Configuration --no-build --verbosity minimal `
         --results-directory "TestResults/local/security" `
         --logger "trx;LogFileName=NorthStar.Security.Tests.trx" `
@@ -102,21 +102,21 @@ if ($IncludeEfDriftCheck) {
         }
         try {
             $contexts = @(
-                @("LoggingDbContext", "NorthStarRebuilt"),
-                @("AuthDbContext", "NorthStar.Infrastructure.Auth"),
-                @("AuditDbContext", "NorthStar.Infrastructure.Admin"),
-                @("CatalogDbContext", "NorthStar.Infrastructure.Catalog"),
-                @("CartDbContext", "NorthStar.Infrastructure.Cart"),
-                @("WishlistDbContext", "NorthStar.Infrastructure.Wishlist"),
-                @("InventoryDbContext", "NorthStar.Infrastructure.Inventory"),
-                @("OrdersDbContext", "NorthStar.Infrastructure.Orders"),
-                @("PaymentsDbContext", "NorthStar.Infrastructure.Payments")
+                @("LoggingDbContext", "src/Host/NorthStarRebuilt"),
+                @("AuthDbContext", "src/Auth/NorthStar.Infrastructure.Auth"),
+                @("AuditDbContext", "src/Admin/NorthStar.Infrastructure.Admin"),
+                @("CatalogDbContext", "src/Catalog/NorthStar.Infrastructure.Catalog"),
+                @("CartDbContext", "src/Cart/NorthStar.Infrastructure.Cart"),
+                @("WishlistDbContext", "src/Wishlist/NorthStar.Infrastructure.Wishlist"),
+                @("InventoryDbContext", "src/Inventory/NorthStar.Infrastructure.Inventory"),
+                @("OrdersDbContext", "src/Orders/NorthStar.Infrastructure.Orders"),
+                @("PaymentsDbContext", "src/Payments/NorthStar.Infrastructure.Payments")
             )
             foreach ($pair in $contexts) {
                 Write-Host "Checking $($pair[0]) ($($pair[1]))..."
                 dotnet ef migrations has-pending-model-changes `
                     --context $pair[0] --project $pair[1] `
-                    --startup-project NorthStarRebuilt `
+                    --startup-project src/Host/NorthStarRebuilt `
                     --configuration $Configuration --no-build
                 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
             }
@@ -130,17 +130,17 @@ if ($IncludeEfDriftCheck) {
 if ($IncludeIntegration) {
     Invoke-Checked "SQL Server & Redis integration tests" {
         $integrationProjects = @(
-            @("NorthStar.Admin.Tests/NorthStar.Admin.Tests.csproj", ""),
-            @("NorthStar.Api.Catalog.Tests/NorthStar.Api.Catalog.Tests.csproj", ""),
-            @("NorthStar.Infrastructure.Auth.Tests/NorthStar.Infrastructure.Auth.Tests.csproj", ""),
-            @("NorthStar.Infrastructure.Caching.Tests/NorthStar.Infrastructure.Caching.Tests.csproj", ""),
-            @("NorthStar.Infrastructure.Catalog.Tests/NorthStar.Infrastructure.Catalog.Tests.csproj", "FullyQualifiedName~MigrationTests"),
-            @("NorthStar.Integration.Cart.Tests/NorthStar.Integration.Cart.Tests.csproj", ""),
-            @("NorthStar.Integration.Inventory.Tests/NorthStar.Integration.Inventory.Tests.csproj", ""),
-            @("NorthStar.Integration.Orders.Tests/NorthStar.Integration.Orders.Tests.csproj", ""),
-            @("NorthStar.Integration.Payments.Tests/NorthStar.Integration.Payments.Tests.csproj", "Category!=LiveIntegration"),
-            @("NorthStar.Integration.Wishlist.Tests/NorthStar.Integration.Wishlist.Tests.csproj", ""),
-            @("NorthStar.Persistence.Catalog.Tests/NorthStar.Persistence.Catalog.Tests.csproj", "")
+            @("tests/Admin/NorthStar.Admin.Tests/NorthStar.Admin.Tests.csproj", ""),
+            @("tests/Catalog/NorthStar.Api.Catalog.Tests/NorthStar.Api.Catalog.Tests.csproj", ""),
+            @("tests/Auth/NorthStar.Infrastructure.Auth.Tests/NorthStar.Infrastructure.Auth.Tests.csproj", ""),
+            @("tests/Shared/NorthStar.Infrastructure.Caching.Tests/NorthStar.Infrastructure.Caching.Tests.csproj", ""),
+            @("tests/Catalog/NorthStar.Infrastructure.Catalog.Tests/NorthStar.Infrastructure.Catalog.Tests.csproj", "FullyQualifiedName~MigrationTests"),
+            @("tests/Cart/NorthStar.Integration.Cart.Tests/NorthStar.Integration.Cart.Tests.csproj", ""),
+            @("tests/Inventory/NorthStar.Integration.Inventory.Tests/NorthStar.Integration.Inventory.Tests.csproj", ""),
+            @("tests/Orders/NorthStar.Integration.Orders.Tests/NorthStar.Integration.Orders.Tests.csproj", ""),
+            @("tests/Payments/NorthStar.Integration.Payments.Tests/NorthStar.Integration.Payments.Tests.csproj", "Category!=LiveIntegration"),
+            @("tests/Wishlist/NorthStar.Integration.Wishlist.Tests/NorthStar.Integration.Wishlist.Tests.csproj", ""),
+            @("tests/Catalog/NorthStar.Persistence.Catalog.Tests/NorthStar.Persistence.Catalog.Tests.csproj", "")
         )
         foreach ($item in $integrationProjects) {
             $proj = $item[0]; $filter = $item[1]

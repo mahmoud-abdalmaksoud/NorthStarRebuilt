@@ -2,28 +2,28 @@
 
 The development database is `NorthStarClothingDev` on SQL Server LocalDB
 `(localdb)\TestDB`, using Windows authentication. The connection is configured in
-`NorthStarRebuilt/appsettings.Development.json`; environment variables and user
+`src/Host/NorthStarRebuilt/appsettings.Development.json`; environment variables and user
 secrets can override it. Existing databases are preserved.
 
 From the repository root, initialize the fresh Catalog database:
 
 ```powershell
 sqllocaldb start TestDB
-dotnet run --project NorthStarRebuilt -- --initialize-catalog
+dotnet run --project src/Host/NorthStarRebuilt -- --initialize-catalog
 ```
 
 If `TestDB` is not installed on another machine, first run `sqllocaldb create TestDB`.
 Initialization applies EF Core migrations in Development only, then exits without
 inserting sample rows. Existing databases created with `EnsureCreated` require
-explicit adoption first; see the [Infrastructure adoption guide](../NorthStar.Infrastructure.Catalog/README.md#adopting-an-existing-database).
+explicit adoption first; see the [Infrastructure adoption guide](../src/Catalog/NorthStar.Infrastructure.Catalog/README.md#adopting-an-existing-database).
 Normal API startup leaves the schema unchanged.
 
 Apply the Auth migrations and provision an administrator on the same local
 database. Set the development JWT signing key, then start the API.
-[Authentication setup](../NorthStar.Infrastructure.Auth/README.md)
+[Authentication setup](../src/Auth/NorthStar.Infrastructure.Auth/README.md)
 
 ```powershell
-dotnet run --project NorthStarRebuilt --launch-profile http
+dotnet run --project src/Host/NorthStarRebuilt --launch-profile http
 ```
 
 Sign in as that administrator with `POST /api/auth/login` in Swagger. Set

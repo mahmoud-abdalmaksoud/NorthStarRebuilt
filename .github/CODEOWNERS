@@ -25,18 +25,18 @@
 /docker/ @mahmoud-abdalmaksoud
 
 # Security-critical modules (Authentication, Authorization, Admin RBAC, Payments)
-/NorthStar.Api.Auth/ @mahmoud-abdalmaksoud
-/NorthStar.Application.Auth/ @mahmoud-abdalmaksoud
-/NorthStar.Infrastructure.Auth/ @mahmoud-abdalmaksoud
-/NorthStar.Api.Admin/ @mahmoud-abdalmaksoud
-/NorthStar.Infrastructure.Admin/ @mahmoud-abdalmaksoud
-/NorthStar.Api.Payments/ @mahmoud-abdalmaksoud
-/NorthStar.Application.Payments/ @mahmoud-abdalmaksoud
-/NorthStar.Infrastructure.Payments/ @mahmoud-abdalmaksoud
-/NorthStar.Persistence.Payments/ @mahmoud-abdalmaksoud
-/NorthStarRebuilt/Authentication/ @mahmoud-abdalmaksoud
-/NorthStarRebuilt/Security/ @mahmoud-abdalmaksoud
-/NorthStar.Security.Tests/ @mahmoud-abdalmaksoud
+/src/Auth/NorthStar.Api.Auth/ @mahmoud-abdalmaksoud
+/src/Auth/NorthStar.Application.Auth/ @mahmoud-abdalmaksoud
+/src/Auth/NorthStar.Infrastructure.Auth/ @mahmoud-abdalmaksoud
+/src/Admin/NorthStar.Api.Admin/ @mahmoud-abdalmaksoud
+/src/Admin/NorthStar.Infrastructure.Admin/ @mahmoud-abdalmaksoud
+/src/Payments/NorthStar.Api.Payments/ @mahmoud-abdalmaksoud
+/src/Payments/NorthStar.Application.Payments/ @mahmoud-abdalmaksoud
+/src/Payments/NorthStar.Infrastructure.Payments/ @mahmoud-abdalmaksoud
+/src/Payments/NorthStar.Persistence.Payments/ @mahmoud-abdalmaksoud
+/src/Host/NorthStarRebuilt/Authentication/ @mahmoud-abdalmaksoud
+/src/Host/NorthStarRebuilt/Security/ @mahmoud-abdalmaksoud
+/tests/Security/NorthStar.Security.Tests/ @mahmoud-abdalmaksoud
 
 # Database schemas & EF Core migrations
 /**/Migrations/ @mahmoud-abdalmaksoud

@@ -21,26 +21,26 @@ case "$SUITE" in
   fast)
     # 13 pure Domain + Application unit suites + deterministic in-memory Catalog search/eval tests
     ENTRIES=(
-      "NorthStar.Domain.Cart.Tests/NorthStar.Domain.Cart.Tests.csproj|"
-      "NorthStar.Domain.Inventory.Tests/NorthStar.Domain.Inventory.Tests.csproj|"
-      "NorthStar.Domain.Orders.Tests/NorthStar.Domain.Orders.Tests.csproj|"
-      "NorthStar.Domain.Payments.Tests/NorthStar.Domain.Payments.Tests.csproj|"
-      "NorthStar.Domain.Products.Tests/NorthStar.Domain.Products.Tests.csproj|"
-      "NorthStar.Domain.Wishlist.Tests/NorthStar.Domain.Wishlist.Tests.csproj|"
-      "NorthStar.Application.Auth.Tests/NorthStar.Application.Auth.Tests.csproj|"
-      "NorthStar.Application.Cart.Tests/NorthStar.Application.Cart.Tests.csproj|"
-      "NorthStar.Application.Catalog.Tests/NorthStar.Application.Catalog.Tests.csproj|"
-      "NorthStar.Application.Inventory.Tests/NorthStar.Application.Inventory.Tests.csproj|"
-      "NorthStar.Application.Orders.Tests/NorthStar.Application.Orders.Tests.csproj|"
-      "NorthStar.Application.Payments.Tests/NorthStar.Application.Payments.Tests.csproj|"
-      "NorthStar.Application.Wishlist.Tests/NorthStar.Application.Wishlist.Tests.csproj|"
-      "NorthStar.Infrastructure.Catalog.Tests/NorthStar.Infrastructure.Catalog.Tests.csproj|Category!=LiveIntegration&FullyQualifiedName!~MigrationTests"
+      "tests/Cart/NorthStar.Domain.Cart.Tests/NorthStar.Domain.Cart.Tests.csproj|"
+      "tests/Inventory/NorthStar.Domain.Inventory.Tests/NorthStar.Domain.Inventory.Tests.csproj|"
+      "tests/Orders/NorthStar.Domain.Orders.Tests/NorthStar.Domain.Orders.Tests.csproj|"
+      "tests/Payments/NorthStar.Domain.Payments.Tests/NorthStar.Domain.Payments.Tests.csproj|"
+      "tests/Catalog/NorthStar.Domain.Products.Tests/NorthStar.Domain.Products.Tests.csproj|"
+      "tests/Wishlist/NorthStar.Domain.Wishlist.Tests/NorthStar.Domain.Wishlist.Tests.csproj|"
+      "tests/Auth/NorthStar.Application.Auth.Tests/NorthStar.Application.Auth.Tests.csproj|"
+      "tests/Cart/NorthStar.Application.Cart.Tests/NorthStar.Application.Cart.Tests.csproj|"
+      "tests/Catalog/NorthStar.Application.Catalog.Tests/NorthStar.Application.Catalog.Tests.csproj|"
+      "tests/Inventory/NorthStar.Application.Inventory.Tests/NorthStar.Application.Inventory.Tests.csproj|"
+      "tests/Orders/NorthStar.Application.Orders.Tests/NorthStar.Application.Orders.Tests.csproj|"
+      "tests/Payments/NorthStar.Application.Payments.Tests/NorthStar.Application.Payments.Tests.csproj|"
+      "tests/Wishlist/NorthStar.Application.Wishlist.Tests/NorthStar.Application.Wishlist.Tests.csproj|"
+      "tests/Catalog/NorthStar.Infrastructure.Catalog.Tests/NorthStar.Infrastructure.Catalog.Tests.csproj|Category!=LiveIntegration&FullyQualifiedName!~MigrationTests"
     )
     ;;
 
   security)
     ENTRIES=(
-      "NorthStar.Security.Tests/NorthStar.Security.Tests.csproj|"
+      "tests/Security/NorthStar.Security.Tests/NorthStar.Security.Tests.csproj|"
     )
     ;;
 
@@ -53,17 +53,17 @@ case "$SUITE" in
 
     # All 11 SQL Server / Testcontainers Redis suites (zero overlap with fast or live tests)
     ENTRIES=(
-      "NorthStar.Admin.Tests/NorthStar.Admin.Tests.csproj|"
-      "NorthStar.Api.Catalog.Tests/NorthStar.Api.Catalog.Tests.csproj|"
-      "NorthStar.Infrastructure.Auth.Tests/NorthStar.Infrastructure.Auth.Tests.csproj|"
-      "NorthStar.Infrastructure.Caching.Tests/NorthStar.Infrastructure.Caching.Tests.csproj|"
-      "NorthStar.Infrastructure.Catalog.Tests/NorthStar.Infrastructure.Catalog.Tests.csproj|FullyQualifiedName~MigrationTests"
-      "NorthStar.Integration.Cart.Tests/NorthStar.Integration.Cart.Tests.csproj|"
-      "NorthStar.Integration.Inventory.Tests/NorthStar.Integration.Inventory.Tests.csproj|"
-      "NorthStar.Integration.Orders.Tests/NorthStar.Integration.Orders.Tests.csproj|"
-      "NorthStar.Integration.Payments.Tests/NorthStar.Integration.Payments.Tests.csproj|Category!=LiveIntegration"
-      "NorthStar.Integration.Wishlist.Tests/NorthStar.Integration.Wishlist.Tests.csproj|"
-      "NorthStar.Persistence.Catalog.Tests/NorthStar.Persistence.Catalog.Tests.csproj|"
+      "tests/Admin/NorthStar.Admin.Tests/NorthStar.Admin.Tests.csproj|"
+      "tests/Catalog/NorthStar.Api.Catalog.Tests/NorthStar.Api.Catalog.Tests.csproj|"
+      "tests/Auth/NorthStar.Infrastructure.Auth.Tests/NorthStar.Infrastructure.Auth.Tests.csproj|"
+      "tests/Shared/NorthStar.Infrastructure.Caching.Tests/NorthStar.Infrastructure.Caching.Tests.csproj|"
+      "tests/Catalog/NorthStar.Infrastructure.Catalog.Tests/NorthStar.Infrastructure.Catalog.Tests.csproj|FullyQualifiedName~MigrationTests"
+      "tests/Cart/NorthStar.Integration.Cart.Tests/NorthStar.Integration.Cart.Tests.csproj|"
+      "tests/Inventory/NorthStar.Integration.Inventory.Tests/NorthStar.Integration.Inventory.Tests.csproj|"
+      "tests/Orders/NorthStar.Integration.Orders.Tests/NorthStar.Integration.Orders.Tests.csproj|"
+      "tests/Payments/NorthStar.Integration.Payments.Tests/NorthStar.Integration.Payments.Tests.csproj|Category!=LiveIntegration"
+      "tests/Wishlist/NorthStar.Integration.Wishlist.Tests/NorthStar.Integration.Wishlist.Tests.csproj|"
+      "tests/Catalog/NorthStar.Persistence.Catalog.Tests/NorthStar.Persistence.Catalog.Tests.csproj|"
     )
     ;;
 
@@ -78,7 +78,7 @@ case "$SUITE" in
     fi
     COLLECT_COVERAGE="false"
     ENTRIES=(
-      "NorthStar.Integration.Payments.Tests/NorthStar.Integration.Payments.Tests.csproj|Category=LiveIntegration"
+      "tests/Payments/NorthStar.Integration.Payments.Tests/NorthStar.Integration.Payments.Tests.csproj|Category=LiveIntegration"
     )
     ;;
 
@@ -89,7 +89,7 @@ case "$SUITE" in
     fi
     COLLECT_COVERAGE="false"
     ENTRIES=(
-      "NorthStar.Infrastructure.Catalog.Tests/NorthStar.Infrastructure.Catalog.Tests.csproj|Category=LiveIntegration"
+      "tests/Catalog/NorthStar.Infrastructure.Catalog.Tests/NorthStar.Infrastructure.Catalog.Tests.csproj|Category=LiveIntegration"
     )
     ;;
 
