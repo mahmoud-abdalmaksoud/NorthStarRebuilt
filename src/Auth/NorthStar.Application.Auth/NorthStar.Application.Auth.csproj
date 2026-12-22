@@ -5,6 +5,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Microsoft.IdentityModel.JsonWebTokens" Version="8.25.0" />
     <ProjectReference Include="../../../src/Shared/NorthStar.Application.Common/NorthStar.Application.Common.csproj" />
     <Using Include="NorthStar.Application.Common" />
   </ItemGroup>
