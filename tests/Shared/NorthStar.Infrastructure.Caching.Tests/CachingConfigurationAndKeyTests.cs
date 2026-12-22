@@ -1,3 +1,4 @@
+using System.Buffers;
 using Microsoft.Extensions.Caching.Distributed;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -6,6 +7,8 @@ using NorthStar.Application.Catalog.Caching;
 using NorthStar.Application.Catalog.Products.Queries;
 using NorthStar.Application.Common.Caching;
 using NorthStar.Infrastructure.Caching.Configuration;
+using NorthStar.Infrastructure.Caching.Diagnostics;
+using StackExchange.Redis;
 using Xunit;
 
 namespace NorthStar.Infrastructure.Caching.Tests;
@@ -166,5 +169,43 @@ public sealed class CachingConfigurationAndKeyTests
 
         var distributedCache = provider.GetRequiredService<IDistributedCache>();
         Assert.IsAssignableFrom<IBufferDistributedCache>(distributedCache);
+    }
+
+    [Fact]
+    public async Task Observing_distributed_cache_suppresses_tag_probe_failures_and_rethrows_data_key_failures()
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["ConnectionStrings:Redis"] = "127.0.0.1:1",
+            ["Caching:Enabled"] = "true",
+            ["Caching:Redis:Enabled"] = "true",
+            ["Caching:Redis:ConnectTimeoutMilliseconds"] = "200",
+            ["Caching:Redis:SyncTimeoutMilliseconds"] = "200",
+            ["Caching:Redis:AsyncTimeoutMilliseconds"] = "200",
+            ["Caching:Redis:ConnectRetry"] = "0",
+            ["Caching:Redis:AbortOnConnectFail"] = "false"
+        }).Build();
+
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddNorthStarCaching(config);
+
+        await using var provider = services.BuildServiceProvider();
+        var cache = (IBufferDistributedCache)provider.GetRequiredService<IDistributedCache>();
+        var availability = provider.GetRequiredService<IRedisAvailabilityTracker>();
+        var writer = new ArrayBufferWriter<byte>();
+
+        // Internal HybridCache tag probes return null/false during Redis outage so L1 is not poisoned
+        Assert.Null(cache.Get("__MSFT_HCT__*"));
+        Assert.Null(await cache.GetAsync("__MSFT_HCT__*"));
+        Assert.False(cache.TryGet("__MSFT_HCT__*", writer));
+        Assert.False(await cache.TryGetAsync("__MSFT_HCT__*", writer));
+        Assert.False(availability.IsAvailable);
+
+        // Regular data keys still propagate RedisConnectionException to HybridCache
+        Assert.Throws<RedisConnectionException>(() => cache.Get("catalog:product:v1:test"));
+        await Assert.ThrowsAsync<RedisConnectionException>(() => cache.GetAsync("catalog:product:v1:test"));
+        Assert.Throws<RedisConnectionException>(() => cache.TryGet("catalog:product:v1:test", writer));
+        await Assert.ThrowsAsync<RedisConnectionException>(async () => await cache.TryGetAsync("catalog:product:v1:test", writer));
     }
 }
