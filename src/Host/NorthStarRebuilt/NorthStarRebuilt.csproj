@@ -13,17 +13,17 @@
   </ItemGroup>
 
   <ItemGroup>
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.14">
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.16">
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
       <PrivateAssets>all</PrivateAssets>
     </PackageReference>
-    <PackageReference Include="Serilog.AspNetCore" Version="11.0.0" />
+    <PackageReference Include="Serilog.AspNetCore" Version="11.0.1" />
     <PackageReference Include="Serilog.Enrichers.Environment" Version="3.0.1" />
     <PackageReference Include="Serilog.Enrichers.Thread" Version="4.0.0" />
-    <PackageReference Include="Serilog.Settings.Configuration" Version="11.0.0" />
+    <PackageReference Include="Serilog.Settings.Configuration" Version="11.0.1" />
     <!-- Security pin for transitive GHSA-jhxf-6qff-p2jg and GHSA-mr7c-36pq-2g89 (pulled at 11.0.0 by Microsoft.Extensions.DependencyModel) -->
     <PackageReference Include="System.Text.Json" Version="11.0.1" />
-    <PackageReference Include="Serilog.Sinks.Console" Version="6.1.1" />
+    <PackageReference Include="Serilog.Sinks.Console" Version="6.1.2" />
     <PackageReference Include="Serilog.Sinks.MSSqlServer" Version="10.0.1" />
     <ProjectReference Include="../../../src/Admin/NorthStar.Api.Admin/NorthStar.Api.Admin.csproj" />
     <ProjectReference Include="../../../src/Auth/NorthStar.Api.Auth/NorthStar.Api.Auth.csproj" />
@@ -42,10 +42,10 @@
     <ProjectReference Include="../../../src/Orders/NorthStar.Infrastructure.Orders/NorthStar.Infrastructure.Orders.csproj" />
     <ProjectReference Include="../../../src/Payments/NorthStar.Infrastructure.Payments/NorthStar.Infrastructure.Payments.csproj" />
     <ProjectReference Include="../../../src/Wishlist/NorthStar.Infrastructure.Wishlist/NorthStar.Infrastructure.Wishlist.csproj" />
-    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.14" />
-    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.14" />
-    <PackageReference Include="Microsoft.Extensions.Diagnostics.HealthChecks" Version="11.0.0" />
-    <PackageReference Include="Swashbuckle.AspNetCore.SwaggerUI" Version="10.3.1" />
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.16" />
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Extensions.Diagnostics.HealthChecks" Version="11.0.1" />
+    <PackageReference Include="Swashbuckle.AspNetCore.SwaggerUI" Version="11.0.1" />
   </ItemGroup>
 
 </Project>
