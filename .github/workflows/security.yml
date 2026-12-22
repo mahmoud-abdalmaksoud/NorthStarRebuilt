@@ -133,3 +133,50 @@ jobs:
         uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
         with:
           category: "/language:csharp"
+
+  security-gate:
+    name: Security Gate
+    needs: [trivy-config-and-fs, dotnet-security-analyzers, codeql]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      RES_TRIVY: ${{ needs.trivy-config-and-fs.result }}
+      RES_ROSLYN: ${{ needs.dotnet-security-analyzers.result }}
+      RES_CODEQL: ${{ needs.codeql.result }}
+      REPO_VISIBILITY: ${{ github.event.repository.visibility }}
+      ENABLE_CODEQL: ${{ vars.ENABLE_CODEQL }}
+    steps:
+      - name: Evaluate all mandatory security gates
+        run: |
+          set -euo pipefail
+          {
+            echo "## Security Gate Summary (\`${GITHUB_SHA:0:7}\`)"
+            echo ""
+            echo "| Security Check | Result |"
+            echo "| :--- | :--- |"
+            echo "| Trivy IaC & Filesystem Scan | \`${RES_TRIVY}\` |"
+            echo "| Roslyn Security SAST (.NET 10) | \`${RES_ROSLYN}\` |"
+            echo "| CodeQL SAST (C#) | \`${RES_CODEQL}\` |"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+          failed=0
+          if [[ "${RES_TRIVY}" != "success" ]]; then
+            echo "ERROR: Trivy IaC & Filesystem Scan failed (result='${RES_TRIVY}')." >&2
+            failed=1
+          fi
+          if [[ "${RES_ROSLYN}" != "success" ]]; then
+            echo "ERROR: Roslyn Security SAST failed (result='${RES_ROSLYN}')." >&2
+            failed=1
+          fi
+          if [[ "${REPO_VISIBILITY}" == "public" || "${ENABLE_CODEQL}" == "true" ]]; then
+            if [[ "${RES_CODEQL}" != "success" ]]; then
+              echo "ERROR: CodeQL SAST failed on eligible repository (result='${RES_CODEQL}')." >&2
+              failed=1
+            fi
+          fi
+          if [[ "${failed}" -ne 0 ]]; then
+            echo "Security Gate FAILED." >&2
+            exit 1
+          fi
+          echo "Security Gate PASSED."

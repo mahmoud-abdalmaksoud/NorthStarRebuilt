@@ -52,6 +52,18 @@ jobs:
       - name: Build solution (Release, deterministic)
         run: dotnet build "${{ env.SOLUTION }}" -c Release --no-restore
 
+      - name: Verify code formatting on changed C# files (dotnet format --verify-no-changes)
+        if: github.event_name == 'pull_request' && github.base_ref != ''
+        run: |
+          git fetch --no-tags --depth=1 origin "${{ github.base_ref }}" || true
+          CHANGED_CS=$(git diff --name-only --diff-filter=ACMR "origin/${{ github.base_ref }}...HEAD" -- '*.cs' | grep -v '/Migrations/' || true)
+          if [[ -n "${CHANGED_CS}" ]]; then
+            # shellcheck disable=SC2086
+            dotnet format "${{ env.SOLUTION }}" --verify-no-changes --no-restore --severity warn --include ${CHANGED_CS}
+          else
+            echo "No non-migration C# files changed; skipping dotnet format."
+          fi
+
       - name: Report host project vulnerable NuGet packages (all 65 projects already audited in restore)
         run: |
           echo "### NuGet Vulnerability Audit (Host Closure)" >> "$GITHUB_STEP_SUMMARY"
@@ -248,6 +260,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
 
       - name: Setup .NET SDK (required by ReportGenerator with global.json)
         uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -273,7 +287,23 @@ jobs:
         if: hashFiles('coverage-report/SummaryGithub.md') != ''
         run: cat coverage-report/SummaryGithub.md >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Enforce coverage quality gates & changed-code coverage
+        if: needs.fast-tests.result == 'success' && needs.security-tests.result == 'success' && needs.integration-tests.result == 'success'
+        run: |
+          DIFF_ARGS=()
+          if [[ "${{ github.event_name }}" == "pull_request" && -n "${{ github.base_ref }}" ]]; then
+            git fetch --no-tags --depth=1 origin "${{ github.base_ref }}" || true
+            DIFF_ARGS=(--diff-base "origin/${{ github.base_ref }}" --min-changed-line 70 --enforce-changed)
+          fi
+          python3 scripts/ci/enforce-coverage.py coverage-report/Cobertura.xml \
+            --min-line 75 \
+            --min-branch 55 \
+            --min-domain-line 82 \
+            --min-application-line 80 \
+            "${DIFF_ARGS[@]}"
+
       - name: Upload aggregated coverage report
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage-report-${{ github.sha }}
@@ -355,7 +385,9 @@ jobs:
           load: true
           tags: northstar-api:${{ github.sha }}
           build-args: |
+            APP_VERSION=0.0.0-ci.${{ github.run_number }}
             SOURCE_COMMIT=${{ github.sha }}
+            BUILD_DATE=${{ github.event.head_commit.timestamp || '' }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -441,6 +473,7 @@ jobs:
       - fast-tests
       - security-tests
       - integration-tests
+      - coverage-report
       - ef-migrations
       - docker
     if: always()
@@ -452,6 +485,7 @@ jobs:
       RES_FAST: ${{ needs.fast-tests.result }}
       RES_SECURITY: ${{ needs.security-tests.result }}
       RES_INTEGRATION: ${{ needs.integration-tests.result }}
+      RES_COVERAGE: ${{ needs.coverage-report.result }}
       RES_EF: ${{ needs.ef-migrations.result }}
       RES_DOCKER: ${{ needs.docker.result }}
     steps:
@@ -469,6 +503,7 @@ jobs:
             echo "| Fast Tests (Unit & Search Eval) | \`${RES_FAST}\` |"
             echo "| Application Security Tests | \`${RES_SECURITY}\` |"
             echo "| SQL Server & Redis Integration Tests | \`${RES_INTEGRATION}\` |"
+            echo "| Aggregated Coverage Quality Gate | \`${RES_COVERAGE}\` |"
             echo "| EF Core Migrations Gate (9 DbContexts) | \`${RES_EF}\` |"
             echo "| Docker Build, Runtime Smoke, Trivy & SBOM | \`${RES_DOCKER}\` |"
           } | tee -a "$GITHUB_STEP_SUMMARY"
@@ -480,6 +515,7 @@ jobs:
             "fast-tests:${RES_FAST}" \
             "security-tests:${RES_SECURITY}" \
             "integration-tests:${RES_INTEGRATION}" \
+            "coverage-report:${RES_COVERAGE}" \
             "ef-migrations:${RES_EF}" \
             "docker:${RES_DOCKER}"; do
             job="${pair%%:*}"

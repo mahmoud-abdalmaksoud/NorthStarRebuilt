@@ -16,7 +16,7 @@ internal sealed class RedisConnectionProvider : IRedisConnectionProvider
 {
     private readonly ConfigurationOptions? _configurationOptions;
     private readonly SemaphoreSlim _gate = new(1, 1);
-    private IConnectionMultiplexer? _multiplexer;
+    private ConnectionMultiplexer? _multiplexer;
     private bool _disposed;
 
     public RedisConnectionProvider(ConfigurationOptions? configurationOptions)

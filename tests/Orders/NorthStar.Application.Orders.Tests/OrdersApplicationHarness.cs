@@ -117,7 +117,7 @@ internal sealed class OrdersApplicationHarness : IAsyncDisposable
             occurredAt = Time.GetUtcNow().UtcDateTime
         });
 
-        var timestamp = Time.GetUtcNow().ToUnixTimeSeconds().ToString();
+        var timestamp = Time.GetUtcNow().ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture);
         var signature = SimulatedPaymentGateway.ComputeSignature(payload, timestamp, WebhookSecret);
         return (payload, signature, timestamp);
     }

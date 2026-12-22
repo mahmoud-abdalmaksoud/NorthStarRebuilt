@@ -470,7 +470,7 @@ bash scripts/ci/run-tests.sh integration TestResults/integration
 
 ## CI/CD Pipeline
 
-NorthStarRebuilt runs three GitHub Actions workflows on pinned `ubuntu-24.04` runners with least-privilege `permissions: contents: read` and third-party actions pinned to full 40-character commit SHAs. Full documentation is maintained in [`docs/ci-pipeline.md`](docs/ci-pipeline.md).
+NorthStarRebuilt runs four GitHub Actions workflows (`ci.yml`, `security.yml`, `release.yml`, and `live-integration.yml`) on pinned `ubuntu-24.04` runners with least-privilege `permissions: contents: read` and third-party actions pinned to full 40-character commit SHAs. Detailed guides are maintained in [`docs/ci-pipeline.md`](docs/ci-pipeline.md), [`docs/release-engineering.md`](docs/release-engineering.md), [`docs/container-packaging.md`](docs/container-packaging.md), [`docs/container-registry.md`](docs/container-registry.md), [`docs/supply-chain-security.md`](docs/supply-chain-security.md), [`docs/database-migration-release.md`](docs/database-migration-release.md), and [`docs/pre-cd-readiness.md`](docs/pre-cd-readiness.md).
 
 ```mermaid
 flowchart TD

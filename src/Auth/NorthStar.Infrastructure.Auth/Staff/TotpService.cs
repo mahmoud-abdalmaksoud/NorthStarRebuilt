@@ -122,7 +122,7 @@ internal static class TotpService
             hash[offset + 3];
 
         var otp = binaryCode % 1_000_000;
-        return otp.ToString("D6");
+        return otp.ToString("D6", System.Globalization.CultureInfo.InvariantCulture);
     }
 
     internal static string Base32Encode(ReadOnlySpan<byte> data)

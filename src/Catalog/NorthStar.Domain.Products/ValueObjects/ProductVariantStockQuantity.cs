@@ -29,5 +29,5 @@ public readonly record struct ProductVariantStockQuantity
         return From(Value - quantity);
     }
 
-    public override string ToString() => Value.ToString();
+    public override string ToString() => Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
 }

@@ -101,7 +101,7 @@ internal sealed class WishlistInsightsService(WishlistDbContext db) : IWishlistI
 
         var dailyTrend = dailyMap
             .OrderBy(kv => kv.Key)
-            .Select(kv => new WishlistDailyActivityDto(kv.Key.ToString("yyyy-MM-dd"), kv.Value.Adds, kv.Value.Removes, kv.Value.Adds - kv.Value.Removes))
+            .Select(kv => new WishlistDailyActivityDto(kv.Key.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), kv.Value.Adds, kv.Value.Removes, kv.Value.Adds - kv.Value.Removes))
             .ToArray();
 
         return new WishlistInsightsSnapshotDto(

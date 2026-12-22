@@ -14,7 +14,7 @@ public sealed class ElasticsearchOptions
     public string IndexPrefix { get; set; } = "northstar-products-v";
     public int RequestTimeoutSeconds { get; set; } = 10;
     public int NumberOfShards { get; set; } = 1;
-    public int NumberOfReplicas { get; set; } = 0;
+    public int NumberOfReplicas { get; set; }
     public bool AutoIndexOnStartup { get; set; } = true;
     public bool RetainPreviousIndexOnReindex { get; set; } = true;
 }

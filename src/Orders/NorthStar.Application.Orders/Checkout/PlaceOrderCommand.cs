@@ -457,7 +457,7 @@ internal sealed class PlaceOrderCommandHandler(
         {
             var res = await inventoryReservations.GetReservationsByOrderAsync(orderId, CancellationToken.None);
             if (!res.IsSuccess) return;
-            var fulfilled = res.Value.FirstOrDefault(r => r.FulfilledAt.HasValue) ?? res.Value.FirstOrDefault();
+            var fulfilled = res.Value.FirstOrDefault(r => r.FulfilledAt.HasValue) ?? (res.Value.Count > 0 ? res.Value[0] : null);
             if (fulfilled is null) return;
 
             foreach (var item in fulfilled.Items)

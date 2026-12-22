@@ -1,37 +1,89 @@
 version: 2
 updates:
-  # .NET / NuGet dependency updates (grouped to minimize PR noise)
+  # .NET / NuGet dependency updates split into bounded-context directory groups
+  # to prevent Dependabot job timeouts when evaluating all 65 projects & packages.lock.json files.
   - package-ecosystem: "nuget"
-    directory: "/"
+    directories:
+      - "/src/Host/*"
+      - "/src/Shared/*"
     schedule:
       interval: "weekly"
       day: "monday"
       time: "06:00"
       timezone: "UTC"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 3
     commit-message:
       prefix: "chore(deps)"
     labels:
       - "dependencies"
       - "nuget"
     groups:
-      microsoft-dotnet:
+      host-and-shared:
         patterns:
-          - "Microsoft.*"
-          - "System.*"
+          - "*"
+
+  - package-ecosystem: "nuget"
+    directories:
+      - "/src/Admin/*"
+      - "/src/Auth/*"
+      - "/src/Catalog/*"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:15"
+      timezone: "UTC"
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "chore(deps)"
+    labels:
+      - "dependencies"
+      - "nuget"
+    groups:
+      core-modules:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "nuget"
+    directories:
+      - "/src/Cart/*"
+      - "/src/Wishlist/*"
+      - "/src/Inventory/*"
+      - "/src/Orders/*"
+      - "/src/Payments/*"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:30"
+      timezone: "UTC"
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "chore(deps)"
+    labels:
+      - "dependencies"
+      - "nuget"
+    groups:
+      commerce-modules:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "nuget"
+    directories:
+      - "/tests/*/*"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+      time: "06:45"
+      timezone: "UTC"
+    open-pull-requests-limit: 3
+    commit-message:
+      prefix: "chore(deps)"
+    labels:
+      - "dependencies"
+      - "nuget"
+    groups:
       testing:
         patterns:
-          - "xunit*"
-          - "FluentAssertions*"
-          - "coverlet*"
-          - "Testcontainers*"
-      observability:
-        patterns:
-          - "Serilog*"
-      all-minor-and-patch:
-        update-types:
-          - "minor"
-          - "patch"
+          - "*"
 
   # GitHub Actions workflow dependency updates (keeps SHA-pinned actions current)
   - package-ecosystem: "github-actions"

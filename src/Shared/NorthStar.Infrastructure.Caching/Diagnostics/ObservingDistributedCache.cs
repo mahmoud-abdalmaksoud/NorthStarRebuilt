@@ -19,12 +19,13 @@ internal sealed class ObservingDistributedCache(
     ILogger<ObservingDistributedCache> logger,
     string applicationInstance) : IBufferDistributedCache
 {
+    private const string HybridCacheTagKeyPrefix = "__MSFT_HCT__";
     private readonly IBufferDistributedCache? _bufferInner = inner as IBufferDistributedCache;
 
-    public byte[]? Get(string key) => ExecuteSync("Get", key, () => inner.Get(key));
+    public byte[]? Get(string key) => ExecuteSync("Get", key, () => inner.Get(key), suppressTagReadFailure: true, fallbackValue: null);
 
     public Task<byte[]?> GetAsync(string key, CancellationToken token = default) =>
-        ExecuteAsync("GetAsync", key, () => inner.GetAsync(key, token), token);
+        ExecuteAsync("GetAsync", key, () => inner.GetAsync(key, token), token, suppressTagReadFailure: true, fallbackValue: null);
 
     public void Set(string key, byte[] value, DistributedCacheEntryOptions options) =>
         ExecuteSync("Set", key, () => inner.Set(key, value, options));
@@ -46,7 +47,7 @@ internal sealed class ObservingDistributedCache(
     {
         if (_bufferInner is not null)
         {
-            return ExecuteSync("TryGet", key, () => _bufferInner.TryGet(key, destination));
+            return ExecuteSync("TryGet", key, () => _bufferInner.TryGet(key, destination), suppressTagReadFailure: true, fallbackValue: false);
         }
 
         var bytes = Get(key);
@@ -59,7 +60,7 @@ internal sealed class ObservingDistributedCache(
     {
         if (_bufferInner is not null)
         {
-            return await ExecuteValueTaskAsync("TryGetAsync", key, () => _bufferInner.TryGetAsync(key, destination, token), token);
+            return await ExecuteValueTaskAsync("TryGetAsync", key, () => _bufferInner.TryGetAsync(key, destination, token), token, suppressTagReadFailure: true, fallbackValue: false);
         }
 
         var bytes = await GetAsync(key, token);
@@ -89,7 +90,7 @@ internal sealed class ObservingDistributedCache(
         return new ValueTask(SetAsync(key, value.ToArray(), options, token));
     }
 
-    private T ExecuteSync<T>(string operation, string key, Func<T> action)
+    private T ExecuteSync<T>(string operation, string key, Func<T> action, bool suppressTagReadFailure = false, T fallbackValue = default!)
     {
         try
         {
@@ -100,6 +101,10 @@ internal sealed class ObservingDistributedCache(
         catch (Exception ex) when (IsRedisInfrastructureFailure(ex))
         {
             RecordRedisFailure(operation, key, ex);
+            if (suppressTagReadFailure && IsHybridCacheTagKey(key))
+            {
+                return fallbackValue;
+            }
             throw;
         }
     }
@@ -118,7 +123,7 @@ internal sealed class ObservingDistributedCache(
         }
     }
 
-    private async Task<T> ExecuteAsync<T>(string operation, string key, Func<Task<T>> action, CancellationToken token)
+    private async Task<T> ExecuteAsync<T>(string operation, string key, Func<Task<T>> action, CancellationToken token, bool suppressTagReadFailure = false, T fallbackValue = default!)
     {
         try
         {
@@ -133,6 +138,10 @@ internal sealed class ObservingDistributedCache(
         catch (Exception ex) when (IsRedisInfrastructureFailure(ex))
         {
             RecordRedisFailure(operation, key, ex);
+            if (suppressTagReadFailure && IsHybridCacheTagKey(key))
+            {
+                return fallbackValue;
+            }
             throw;
         }
     }
@@ -155,7 +164,7 @@ internal sealed class ObservingDistributedCache(
         }
     }
 
-    private async ValueTask<T> ExecuteValueTaskAsync<T>(string operation, string key, Func<ValueTask<T>> action, CancellationToken token)
+    private async ValueTask<T> ExecuteValueTaskAsync<T>(string operation, string key, Func<ValueTask<T>> action, CancellationToken token, bool suppressTagReadFailure = false, T fallbackValue = default!)
     {
         try
         {
@@ -170,6 +179,10 @@ internal sealed class ObservingDistributedCache(
         catch (Exception ex) when (IsRedisInfrastructureFailure(ex))
         {
             RecordRedisFailure(operation, key, ex);
+            if (suppressTagReadFailure && IsHybridCacheTagKey(key))
+            {
+                return fallbackValue;
+            }
             throw;
         }
     }
@@ -207,6 +220,9 @@ internal sealed class ObservingDistributedCache(
             errorKind,
             applicationInstance);
     }
+
+    private static bool IsHybridCacheTagKey(string key) =>
+        !string.IsNullOrEmpty(key) && key.StartsWith(HybridCacheTagKeyPrefix, StringComparison.Ordinal);
 
     internal static bool IsRedisInfrastructureFailure(Exception exception) =>
         exception is RedisConnectionException

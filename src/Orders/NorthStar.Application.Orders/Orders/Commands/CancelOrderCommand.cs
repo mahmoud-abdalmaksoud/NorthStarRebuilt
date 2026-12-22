@@ -151,7 +151,7 @@ internal sealed class CancelOrderCommandHandler(
         {
             var res = await inventoryReservations.GetReservationsByOrderAsync(orderId, CancellationToken.None);
             if (!res.IsSuccess) return;
-            var fulfilled = res.Value.FirstOrDefault(r => r.FulfilledAt.HasValue) ?? res.Value.FirstOrDefault();
+            var fulfilled = res.Value.FirstOrDefault(r => r.FulfilledAt.HasValue) ?? (res.Value.Count > 0 ? res.Value[0] : null);
             if (fulfilled is null) return;
 
             var restockReason = $"Order cancelled: {reason}";
