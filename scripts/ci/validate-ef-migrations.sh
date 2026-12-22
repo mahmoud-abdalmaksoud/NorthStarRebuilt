@@ -59,17 +59,52 @@ if [[ "$MODE" == "check" || "$MODE" == "all" ]]; then
       --configuration "$CONFIGURATION" \
       --no-build \
       --output "$script_file"
+
+    if [[ ! -s "$script_file" ]]; then
+      echo "ERROR: Generated migration SQL script '$script_file' is empty." >&2
+      exit 1
+    fi
+    if ! grep -q "MigrationsHistory" "$script_file" || ! grep -q "IF NOT EXISTS" "$script_file"; then
+      echo "ERROR: Generated migration SQL script '$script_file' is missing idempotent MigrationsHistory / IF NOT EXISTS guards." >&2
+      exit 1
+    fi
   done
 
-  echo "Generating SHA-256 manifest for migration scripts..."
+  echo "Generating and verifying SHA-256 manifest for migration scripts..."
   (
     cd "$OUT_DIR"
     if command -v sha256sum >/dev/null 2>&1; then
       sha256sum ./*.sql > checksums.sha256
+      sha256sum -c checksums.sha256
     elif command -v shasum >/dev/null 2>&1; then
       shasum -a 256 ./*.sql > checksums.sha256
+      shasum -a 256 -c checksums.sha256
     fi
   )
+
+  # Emit machine-readable migration artifact metadata bound to exact commit and optional release version
+  cat > "${OUT_DIR}/migrations-manifest.json" <<EOF
+{
+  "application": "NorthStarRebuilt",
+  "version": "${RELEASE_VERSION:-unversioned}",
+  "commit": "${COMMIT_SHA}",
+  "generatedAtUtc": "$(date -u +"%Y-%m-%dT%H:%M:%SZ")",
+  "count": ${#CONTEXTS[@]},
+  "idempotent": true,
+  "checksumFile": "checksums.sha256",
+  "executionOrder": [
+    "01-Logging-LoggingDbContext.sql",
+    "02-Auth-AuthDbContext.sql",
+    "03-Audit-AuditDbContext.sql",
+    "04-Catalog-CatalogDbContext.sql",
+    "05-Cart-CartDbContext.sql",
+    "06-Wishlist-WishlistDbContext.sql",
+    "07-Inventory-InventoryDbContext.sql",
+    "08-Orders-OrdersDbContext.sql",
+    "09-Payments-PaymentsDbContext.sql"
+  ]
+}
+EOF
 fi
 
 if [[ "$MODE" == "apply" || "$MODE" == "all" ]]; then

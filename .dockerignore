@@ -8,6 +8,7 @@ artifacts/
 docs/
 scripts/
 TestResults/
+tests/
 *.Tests/
 NorthWind.Application.Catalog/
 .env
@@ -17,3 +18,6 @@ NorthWind.Application.Catalog/
 *.md
 docker/
 docker-compose.yml
+coverlet.runsettings
+.gitleaksignore
+skills-lock.json

@@ -26,7 +26,7 @@ public static class SerilogSetup
         {
             Log.Logger = new LoggerConfiguration()
                 .MinimumLevel.Information()
-                .WriteTo.Console()
+                .WriteTo.Console(formatProvider: System.Globalization.CultureInfo.InvariantCulture)
                 .CreateLogger();
         }
     }

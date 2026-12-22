@@ -1532,7 +1532,7 @@ internal sealed class AdminOrdersService(
 
         var dailySeries = dailyMap
             .OrderBy(kv => kv.Key)
-            .Select(kv => new OrdersDailyPointDto(kv.Key.ToString("yyyy-MM-dd"), kv.Value.Orders, kv.Value.PaidOrders, kv.Value.BookedRev))
+            .Select(kv => new OrdersDailyPointDto(kv.Key.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture), kv.Value.Orders, kv.Value.PaidOrders, kv.Value.BookedRev))
             .ToArray();
 
         var productMetrics = currentLines

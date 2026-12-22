@@ -19,6 +19,6 @@ public readonly record struct ProductReviewRating
         return new ProductReviewRating(value);
     }
 
-    public override string ToString() => Value.ToString();
+    public override string ToString() => Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
 }
 

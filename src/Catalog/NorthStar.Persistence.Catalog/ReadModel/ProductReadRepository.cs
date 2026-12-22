@@ -235,7 +235,7 @@ internal sealed class ProductReadRepository(CatalogDbContext context) : IProduct
         (ProductSort.AverageRating, false) => query.OrderBy(row => row.AverageRating),
         (ProductSort.CreatedAt, true) => query.OrderByDescending(row => row.CreatedAt),
         (ProductSort.CreatedAt, false) => query.OrderBy(row => row.CreatedAt),
-        _ => throw new ArgumentOutOfRangeException(nameof(search.Sort))
+        _ => throw new ArgumentOutOfRangeException(nameof(search), search.Sort, "Unsupported product sort option.")
     };
 
     private sealed class SummaryRow

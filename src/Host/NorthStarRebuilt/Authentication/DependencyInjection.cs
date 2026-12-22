@@ -149,7 +149,7 @@ internal static class DependencyInjection
                                 identity.RemoveClaim(claim);
 
                             identity.AddClaim(new Claim(AuthPolicies.StaffDisplayNameClaim, validation.DisplayName));
-                            identity.AddClaim(new Claim(AuthPolicies.MfaVerifiedAtClaim, validation.MfaVerifiedAtUtc.ToUnixTimeSeconds().ToString()));
+                            identity.AddClaim(new Claim(AuthPolicies.MfaVerifiedAtClaim, validation.MfaVerifiedAtUtc.ToUnixTimeSeconds().ToString(System.Globalization.CultureInfo.InvariantCulture)));
                             foreach (var role in validation.Roles)
                                 identity.AddClaim(new Claim(AuthPolicies.StaffRoleClaim, role));
                             foreach (var perm in validation.Permissions)

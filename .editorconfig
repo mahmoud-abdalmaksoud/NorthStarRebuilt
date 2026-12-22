@@ -56,9 +56,16 @@ csharp_style_prefer_is_null_check_over_reference_equality_method = true:suggesti
 dotnet_diagnostic.CA1848.severity = suggestion
 dotnet_diagnostic.CA1873.severity = suggestion
 
-# Test projects use idiomatic underscore-separated BDD test method names
-[*.Tests/**.cs]
+# Intentional C# domain API patterns in NorthStar.Application.Common:
+# - CA1000: static factory methods on Result<T> (Success/Failure)
+# - CA1716: Error record and 'module' parameter names (no VB.NET consumers)
+dotnet_diagnostic.CA1000.severity = suggestion
+dotnet_diagnostic.CA1716.severity = suggestion
+
+# Test projects use idiomatic underscore-separated BDD test method names and xUnit *Collection fixtures
+[tests/**.cs]
 dotnet_diagnostic.CA1707.severity = none
+dotnet_diagnostic.CA1711.severity = none
 
 # Suppress noisy formatting diagnostics in EF Core generated Migrations
 [**/Migrations/*.cs]

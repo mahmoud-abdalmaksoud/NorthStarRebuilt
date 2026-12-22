@@ -18,9 +18,11 @@ public sealed class PaymentsOutboxProcessor(
     IServiceScopeFactory scopeFactory,
     PaymentsOptions options,
     TimeProvider timeProvider,
-    ILogger<PaymentsOutboxProcessor> logger) : IPaymentsOutboxTrigger
+    ILogger<PaymentsOutboxProcessor> logger) : IPaymentsOutboxTrigger, IDisposable
 {
     private readonly SemaphoreSlim _gate = new(1, 1);
+
+    public void Dispose() => _gate.Dispose();
 
     public async Task FlushBestEffortAsync(CancellationToken cancellationToken)
     {

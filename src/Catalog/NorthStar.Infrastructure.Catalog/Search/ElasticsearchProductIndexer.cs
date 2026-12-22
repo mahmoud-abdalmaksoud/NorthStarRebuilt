@@ -500,7 +500,7 @@ internal sealed class ElasticsearchProductIndexer(
         if (existingIndices.Count == 0)
             return defaultIndex;
 
-        var timestamp = DateTime.UtcNow.ToString("yyyyMMddHHmmss");
+        var timestamp = DateTime.UtcNow.ToString("yyyyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture);
         return $"{_options.IndexPrefix}{timestamp}";
     }
 

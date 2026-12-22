@@ -237,7 +237,7 @@ internal sealed class AdminReportsService(
     {
         var key = reportKey.Trim().ToLowerInvariant();
         var sb = new StringBuilder();
-        var fileStamp = timeProvider.GetUtcNow().ToString("yyyyMMdd-HHmmss");
+        var fileStamp = timeProvider.GetUtcNow().ToString("yyyyMMdd-HHmmss", global::System.Globalization.CultureInfo.InvariantCulture);
 
         switch (key)
         {
@@ -310,7 +310,7 @@ internal sealed class AdminReportsService(
             ActorId: actorId,
             ActorDisplayName: actorDisplayName,
             StaffSessionId: staffSessionId,
-            AfterValues: new Dictionary<string, object?> { ["preset"] = preset ?? "30d", ["fromDate"] = fromDate?.ToString("yyyy-MM-dd"), ["toDate"] = toDate?.ToString("yyyy-MM-dd") }), cancellationToken);
+            AfterValues: new Dictionary<string, object?> { ["preset"] = preset ?? "30d", ["fromDate"] = fromDate?.ToString("yyyy-MM-dd", global::System.Globalization.CultureInfo.InvariantCulture), ["toDate"] = toDate?.ToString("yyyy-MM-dd", global::System.Globalization.CultureInfo.InvariantCulture) }), cancellationToken);
 
         return Result<CsvExportPayload>.Success(new CsvExportPayload($"northstar-{key}-report-{fileStamp}.csv", sb.ToString()));
     }

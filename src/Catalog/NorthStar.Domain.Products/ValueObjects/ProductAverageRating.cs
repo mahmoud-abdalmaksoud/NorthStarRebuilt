@@ -24,5 +24,5 @@ public readonly record struct ProductAverageRating
         return new ProductAverageRating(decimal.Round(value, 2, MidpointRounding.ToEven));
     }
 
-    public override string ToString() => Value.ToString("0.00");
+    public override string ToString() => Value.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
 }

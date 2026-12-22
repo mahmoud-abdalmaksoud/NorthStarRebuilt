@@ -1,0 +1,518 @@
+name: Release & Container Publish
+
+on:
+  push:
+    tags:
+      - "v[0-9]+.[0-9]+.[0-9]+"
+      - "v[0-9]+.[0-9]+.[0-9]+-*"
+  workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Semantic version tag to validate & package (e.g. v1.0.0 or v1.0.0-rc.1)"
+        required: true
+        type: string
+      publish_to_ghcr:
+        description: "Push validated image to GHCR and create GitHub Release (false = dry-run verification only)"
+        required: false
+        type: boolean
+        default: false
+
+# Least-privilege default; write scopes are granted strictly on the jobs that require them.
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+  DOTNET_NOLOGO: "1"
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1"
+  CI: "true"
+  SOLUTION: NorthStarRebuilt.slnx
+  REGISTRY: ghcr.io
+
+jobs:
+  validate-release:
+    name: Validate Version, Build, Tests & SAST
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    outputs:
+      version: ${{ steps.semver.outputs.version }}
+      core_version: ${{ steps.semver.outputs.core_version }}
+      major: ${{ steps.semver.outputs.major }}
+      minor: ${{ steps.semver.outputs.minor }}
+      is_prerelease: ${{ steps.semver.outputs.is_prerelease }}
+      git_tag: ${{ steps.semver.outputs.git_tag }}
+      publish_latest: ${{ steps.semver.outputs.publish_latest }}
+      should_publish: ${{ steps.mode.outputs.should_publish }}
+      image_repo: ${{ steps.mode.outputs.image_repo }}
+    steps:
+      - name: Checkout repository (full history for ancestry check)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Determine release mode & lowercase GHCR repository
+        id: mode
+        run: |
+          set -euo pipefail
+          IMAGE_REPO="$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')"
+          echo "image_repo=${IMAGE_REPO}" >> "$GITHUB_OUTPUT"
+
+          if [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            echo "raw_tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+            echo "should_publish=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "raw_tag=${{ inputs.release_tag }}" >> "$GITHUB_OUTPUT"
+            if [[ "${{ inputs.publish_to_ghcr }}" == "true" ]]; then
+              echo "should_publish=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "should_publish=false" >> "$GITHUB_OUTPUT"
+            fi
+          fi
+
+      - name: Validate Semantic Version & Directory.Build.props alignment
+        id: semver
+        run: |
+          set -euo pipefail
+          RAW_TAG="${{ steps.mode.outputs.raw_tag }}"
+          python3 scripts/release/validate-semver.py "${RAW_TAG}" \
+            --require-v-prefix \
+            --check-props-match \
+            --github-output "$GITHUB_OUTPUT"
+
+      - name: Verify release commit is on origin/master
+        run: |
+          set -euo pipefail
+          git fetch --no-tags origin master
+          if ! git merge-base --is-ancestor "${GITHUB_SHA}" origin/master; then
+            echo "ERROR: Release commit ${GITHUB_SHA} is not an ancestor of origin/master." >&2
+            exit 1
+          fi
+          echo "Verified: ${GITHUB_SHA} is on origin/master."
+
+      - name: Setup .NET SDK (from global.json)
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Cache NuGet packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('global.json', 'Directory.Build.props', 'NuGet.config', '**/packages.lock.json') }}
+          restore-keys: |
+            nuget-${{ runner.os }}-
+
+      - name: Restore dependencies (locked mode + NuGetAudit)
+        run: dotnet restore "${{ env.SOLUTION }}" --locked-mode
+
+      - name: Build solution (Release, deterministic, versioned)
+        run: |
+          dotnet build "${{ env.SOLUTION }}" -c Release --no-restore \
+            -p:Version="${{ steps.semver.outputs.version }}" \
+            -p:SourceRevisionId="${{ github.sha }}"
+
+      - name: Run mandatory fast unit & search evaluation tests
+        run: |
+          bash scripts/ci/run-tests.sh fast TestResults/fast
+          python3 scripts/ci/summarize-trx.py TestResults/fast \
+            --title "Release Fast Tests (${{ steps.semver.outputs.git_tag }})" \
+            --fail-on-skipped \
+            --min-executed 200
+
+      - name: Run mandatory application security regression tests
+        run: |
+          bash scripts/ci/run-tests.sh security TestResults/security
+          python3 scripts/ci/summarize-trx.py TestResults/security \
+            --title "Release Security Tests (${{ steps.semver.outputs.git_tag }})" \
+            --fail-on-skipped \
+            --min-executed 20
+
+      - name: Run Roslyn Security SAST gate (AnalysisModeSecurity=All)
+        run: |
+          dotnet build src/Host/NorthStarRebuilt/NorthStarRebuilt.csproj -c Release --no-restore --no-incremental \
+            -p:AnalysisModeSecurity=All \
+            -p:ErrorLog="obj/security.sarif%2Cversion=2.1"
+          python3 scripts/ci/summarize-sarif.py \
+            --root . \
+            --glob "**/obj/security.sarif" \
+            --title "Release Roslyn Security SAST (${{ steps.semver.outputs.git_tag }})" \
+            --fail-on-findings
+
+  package-migrations:
+    name: Package Versioned EF Core Migrations (9 DbContexts)
+    needs: [validate-release]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup .NET SDK (from global.json)
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Cache NuGet packages
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.nuget/packages
+          key: nuget-${{ runner.os }}-${{ hashFiles('global.json', 'Directory.Build.props', 'NuGet.config', '**/packages.lock.json') }}
+          restore-keys: |
+            nuget-${{ runner.os }}-
+
+      - name: Restore & build host project (Release)
+        run: |
+          dotnet restore src/Host/NorthStarRebuilt/NorthStarRebuilt.csproj --locked-mode
+          dotnet build src/Host/NorthStarRebuilt/NorthStarRebuilt.csproj -c Release --no-restore \
+            -p:Version="${{ needs.validate-release.outputs.version }}" \
+            -p:SourceRevisionId="${{ github.sha }}"
+
+      - name: Validate drift & generate versioned idempotent SQL scripts (9 DbContexts)
+        env:
+          RELEASE_VERSION: ${{ needs.validate-release.outputs.version }}
+        run: |
+          bash scripts/ci/validate-ef-migrations.sh check "artifacts/ef-migrations/${{ needs.validate-release.outputs.git_tag }}"
+
+      - name: Upload versioned EF Core migration artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ef-migrations-${{ needs.validate-release.outputs.git_tag }}-${{ github.sha }}
+          path: artifacts/ef-migrations/${{ needs.validate-release.outputs.git_tag }}
+          retention-days: 90
+
+  build-verify-and-publish-image:
+    name: Build, Verify, Publish GHCR Image, Attest & Manifest
+    needs: [validate-release, package-migrations]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    outputs:
+      image_digest: ${{ steps.capture_digest.outputs.digest }}
+      immutable_ref: ${{ steps.capture_digest.outputs.immutable_ref }}
+      image_tags_csv: ${{ steps.tags.outputs.tags_csv }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Compute deterministic GHCR image tags & build timestamp
+        id: tags
+        run: |
+          set -euo pipefail
+          REPO="${{ env.REGISTRY }}/${{ needs.validate-release.outputs.image_repo }}"
+          VERSION="${{ needs.validate-release.outputs.version }}"
+          MAJOR="${{ needs.validate-release.outputs.major }}"
+          MINOR="${{ needs.validate-release.outputs.minor }}"
+          SHORT_SHA="${GITHUB_SHA:0:12}"
+          BUILD_DATE="$(date -u +"%Y-%m-%dT%H:%M:%SZ")"
+
+          TAGS=("${REPO}:sha-${SHORT_SHA}" "${REPO}:${VERSION}")
+          if [[ "${{ needs.validate-release.outputs.publish_latest }}" == "true" ]]; then
+            TAGS+=("${REPO}:${MINOR}" "${REPO}:${MAJOR}" "${REPO}:latest")
+          fi
+
+          TAGS_MULTILINE="$(printf '%s\n' "${TAGS[@]}")"
+          TAGS_CSV="$(IFS=,; echo "${TAGS[*]}")"
+
+          {
+            echo "build_date=${BUILD_DATE}"
+            echo "tags_csv=${TAGS_CSV}"
+            echo "tags_multiline<<EOF"
+            echo "${TAGS_MULTILINE}"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Build container image locally for pre-publish verification (no push)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ./Dockerfile
+          push: false
+          load: true
+          tags: northstar-release:${{ needs.validate-release.outputs.version }}
+          build-args: |
+            APP_VERSION=${{ needs.validate-release.outputs.version }}
+            SOURCE_COMMIT=${{ github.sha }}
+            BUILD_DATE=${{ steps.tags.outputs.build_date }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Verify non-root execution, OCI labels, and /health/live smoke test
+        run: |
+          set -euo pipefail
+          IMAGE="northstar-release:${{ needs.validate-release.outputs.version }}"
+          CONTAINER_NAME="northstar-release-smoke"
+
+          # 1. Verify non-root UID
+          RUN_UID="$(docker run --rm --entrypoint id "$IMAGE" -u)"
+          echo "Container runtime UID: ${RUN_UID}"
+          if [[ "${RUN_UID}" == "0" ]]; then
+            echo "ERROR: Container image must not run as root (UID 0)." >&2
+            exit 1
+          fi
+
+          # 2. Verify required OCI labels
+          for label in \
+            org.opencontainers.image.title \
+            org.opencontainers.image.description \
+            org.opencontainers.image.version \
+            org.opencontainers.image.revision \
+            org.opencontainers.image.created \
+            org.opencontainers.image.source \
+            org.opencontainers.image.licenses; do
+            val="$(docker inspect --format "{{ index .Config.Labels \"${label}\" }}" "$IMAGE")"
+            echo "OCI Label ${label}=${val}"
+            if [[ -z "${val}" || "${val}" == "unknown" ]]; then
+              echo "ERROR: Missing or invalid OCI label '${label}'." >&2
+              exit 1
+            fi
+          done
+
+          # 3. Verify appsettings.Development.json is NOT present in runtime image
+          if docker run --rm --entrypoint test "$IMAGE" -f /app/appsettings.Development.json; then
+            echo "ERROR: appsettings.Development.json must not be present in production image." >&2
+            exit 1
+          fi
+
+          # 4. Boot container and assert HTTP 200 on /health/live
+          SMOKE_JWT_KEY="$(openssl rand -base64 32)"
+          docker run -d --name "$CONTAINER_NAME" \
+            -p 127.0.0.1:18080:8080 \
+            -e ASPNETCORE_ENVIRONMENT=Production \
+            -e AllowedHosts="*" \
+            -e ConnectionStrings__Catalog="Server=127.0.0.1,1433;Database=SmokeUnused;User Id=sa;Password=CiOnly_Smoke_Pass!2026;Encrypt=True;TrustServerCertificate=True" \
+            -e Jwt__SecretKey="${SMOKE_JWT_KEY}" \
+            -e Security__Https__EnableHttpsRedirection=false \
+            -e Caching__Enabled=false \
+            -e Caching__Redis__Enabled=false \
+            -e Elasticsearch__Enabled=false \
+            -e SemanticSearch__Enabled=false \
+            -e DatabaseLogging__Enabled=false \
+            -e LogRetention__Enabled=false \
+            -e Audit__EnableRetentionWorker=false \
+            -e Inventory__EnableBackgroundWorkers=false \
+            -e Orders__EnableBackgroundWorkers=false \
+            -e Payments__EnableBackgroundWorkers=false \
+            -e RefreshTokens__EnableCleanupWorker=false \
+            "$IMAGE"
+
+          trap 'docker logs "$CONTAINER_NAME" || true; docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 || true' EXIT
+
+          for attempt in $(seq 1 20); do
+            if curl -sf http://127.0.0.1:18080/health/live > /dev/null; then
+              echo "Release container /health/live returned HTTP 200 on attempt ${attempt}."
+              exit 0
+            fi
+            sleep 2
+          done
+
+          echo "ERROR: Release container failed /health/live smoke check." >&2
+          exit 1
+
+      - name: Scan verified image for HIGH/CRITICAL vulnerabilities (Trivy)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          image-ref: northstar-release:${{ needs.validate-release.outputs.version }}
+          format: table
+          exit-code: "1"
+          ignore-unfixed: false
+          vuln-type: os,library
+          severity: HIGH,CRITICAL
+
+      - name: Generate CycloneDX SBOM for verified release image
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: northstar-release:${{ needs.validate-release.outputs.version }}
+          format: cyclonedx-json
+          output-file: release-bundle/sbom-${{ needs.validate-release.outputs.version }}.cdx.json
+          upload-artifact: false
+
+      - name: Log in to GitHub Container Registry (GHCR)
+        if: needs.validate-release.outputs.should_publish == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push verified container image to GHCR (Build Once, Deploy Many)
+        id: push_image
+        if: needs.validate-release.outputs.should_publish == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: ${{ steps.tags.outputs.tags_multiline }}
+          build-args: |
+            APP_VERSION=${{ needs.validate-release.outputs.version }}
+            SOURCE_COMMIT=${{ github.sha }}
+            BUILD_DATE=${{ steps.tags.outputs.build_date }}
+          cache-from: type=gha
+
+      - name: Capture canonical immutable image digest
+        id: capture_digest
+        run: |
+          set -euo pipefail
+          if [[ "${{ needs.validate-release.outputs.should_publish }}" == "true" ]]; then
+            DIGEST="${{ steps.push_image.outputs.digest }}"
+          else
+            # Dry-run: compute local image config digest for manifest schema validation
+            DIGEST="$(docker inspect --format '{{.Id}}' "northstar-release:${{ needs.validate-release.outputs.version }}")"
+          fi
+          IMMUTABLE_REF="${{ env.REGISTRY }}/${{ needs.validate-release.outputs.image_repo }}@${DIGEST}"
+          echo "digest=${DIGEST}" >> "$GITHUB_OUTPUT"
+          echo "immutable_ref=${IMMUTABLE_REF}" >> "$GITHUB_OUTPUT"
+          echo "Canonical Immutable Image Reference: ${IMMUTABLE_REF}"
+
+      - name: Generate SLSA Build Provenance attestation for pushed GHCR image
+        if: needs.validate-release.outputs.should_publish == 'true'
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ${{ env.REGISTRY }}/${{ needs.validate-release.outputs.image_repo }}
+          subject-digest: ${{ steps.capture_digest.outputs.digest }}
+          push-to-registry: true
+
+      - name: Attach CycloneDX SBOM attestation to pushed GHCR image
+        if: needs.validate-release.outputs.should_publish == 'true'
+        uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-name: ${{ env.REGISTRY }}/${{ needs.validate-release.outputs.image_repo }}
+          subject-digest: ${{ steps.capture_digest.outputs.digest }}
+          sbom-path: release-bundle/sbom-${{ needs.validate-release.outputs.version }}.cdx.json
+          push-to-registry: true
+
+      - name: Download versioned EF Core migration artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ef-migrations-${{ needs.validate-release.outputs.git_tag }}-${{ github.sha }}
+          path: release-bundle/ef-migrations
+
+      - name: Archive migration scripts & generate validated release-manifest.json
+        run: |
+          set -euo pipefail
+          VERSION="${{ needs.validate-release.outputs.version }}"
+          tar -czf "release-bundle/ef-migrations-${VERSION}.tar.gz" -C release-bundle/ef-migrations .
+
+          ATTEST_FLAGS=()
+          if [[ "${{ needs.validate-release.outputs.should_publish }}" == "true" ]]; then
+            ATTEST_FLAGS=(--build-provenance-attested --sbom-attested)
+          fi
+          PRERELEASE_FLAGS=()
+          if [[ "${{ needs.validate-release.outputs.is_prerelease }}" == "true" ]]; then
+            PRERELEASE_FLAGS=(--is-prerelease)
+          fi
+
+          python3 scripts/release/generate-release-manifest.py \
+            --version "${VERSION}" \
+            --git-tag "${{ needs.validate-release.outputs.git_tag }}" \
+            --commit "${GITHUB_SHA}" \
+            --ref "${GITHUB_REF}" \
+            --registry "${{ env.REGISTRY }}" \
+            --repository "${{ needs.validate-release.outputs.image_repo }}" \
+            --image-digest "${{ steps.capture_digest.outputs.digest }}" \
+            --image-tags "${{ steps.tags.outputs.tags_csv }}" \
+            --sbom-file "release-bundle/sbom-${VERSION}.cdx.json" \
+            --migrations-dir "release-bundle/ef-migrations" \
+            --extra-artifact "release-bundle/ef-migrations-${VERSION}.tar.gz" \
+            --ci-run-url "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}" \
+            --output "release-bundle/release-manifest.json" \
+            "${ATTEST_FLAGS[@]}" \
+            "${PRERELEASE_FLAGS[@]}"
+
+          (
+            cd release-bundle
+            sha256sum "release-manifest.json" "sbom-${VERSION}.cdx.json" "ef-migrations-${VERSION}.tar.gz" > release-checksums.sha256
+            sha256sum -c release-checksums.sha256
+          )
+
+      - name: Upload unified release bundle artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-bundle-${{ needs.validate-release.outputs.git_tag }}-${{ github.sha }}
+          path: |
+            release-bundle/release-manifest.json
+            release-bundle/sbom-${{ needs.validate-release.outputs.version }}.cdx.json
+            release-bundle/ef-migrations-${{ needs.validate-release.outputs.version }}.tar.gz
+            release-bundle/release-checksums.sha256
+          retention-days: 90
+
+  publish-github-release:
+    name: Create GitHub Release (No Deployment)
+    needs: [validate-release, build-verify-and-publish-image]
+    if: needs.validate-release.outputs.should_publish == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Download unified release bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-bundle-${{ needs.validate-release.outputs.git_tag }}-${{ github.sha }}
+          path: release-bundle
+
+      - name: Create or update GitHub Release with release manifest, SBOM, and migration bundle
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${{ needs.validate-release.outputs.git_tag }}"
+          VERSION="${{ needs.validate-release.outputs.version }}"
+          IMMUTABLE_REF="${{ needs.build-verify-and-publish-image.outputs.immutable_ref }}"
+          OWNER="${GITHUB_REPOSITORY%%/*}"
+
+          NOTES_FILE="$(mktemp)"
+          cat <<EOF > "$NOTES_FILE"
+          ## NorthStarRebuilt ${TAG}
+
+          ### Immutable Container Image
+          - **Canonical Digest Reference**: \`${IMMUTABLE_REF}\`
+          - **Published Tags**: \`${{ needs.build-verify-and-publish-image.outputs.image_tags_csv }}\`
+          - **Source Commit**: \`${GITHUB_SHA}\`
+
+          ### Supply-Chain Verification
+          \`\`\`bash
+          gh attestation verify oci://${IMMUTABLE_REF} --owner ${OWNER}
+          \`\`\`
+
+          ### Attached Release Artifacts
+          - \`release-manifest.json\` — Machine-readable release metadata (image digest, SBOM SHA-256, 9 EF Core migrations)
+          - \`sbom-${VERSION}.cdx.json\` — CycloneDX JSON SBOM for the exact container image
+          - \`ef-migrations-${VERSION}.tar.gz\` — 9 ordered idempotent SQL migration scripts + \`checksums.sha256\`
+          - \`release-checksums.sha256\` — SHA-256 checksums for all attached release artifacts
+
+          > **Note**: This release workflow builds, verifies, attests, and publishes immutable release artifacts only. Environment deployments are performed separately by Continuous Delivery (CD).
+          EOF
+
+          PRERELEASE_FLAG=()
+          if [[ "${{ needs.validate-release.outputs.is_prerelease }}" == "true" ]]; then
+            PRERELEASE_FLAG=(--prerelease)
+          fi
+
+          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            echo "ERROR: GitHub Release '${TAG}' already exists. Refusing to overwrite an immutable release." >&2
+            exit 1
+          fi
+
+          gh release create "${TAG}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --target "${GITHUB_SHA}" \
+            --title "NorthStarRebuilt ${TAG}" \
+            --notes-file "${NOTES_FILE}" \
+            --generate-notes \
+            "${PRERELEASE_FLAG[@]}" \
+            "release-bundle/release-manifest.json" \
+            "release-bundle/sbom-${VERSION}.cdx.json" \
+            "release-bundle/ef-migrations-${VERSION}.tar.gz" \
+            "release-bundle/release-checksums.sha256"

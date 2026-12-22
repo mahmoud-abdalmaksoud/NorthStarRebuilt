@@ -16,5 +16,5 @@ public readonly record struct ProductPrice
         return new ProductPrice(decimal.Round(value, 2, MidpointRounding.ToEven));
     }
 
-    public override string ToString() => Value.ToString("0.00");
+    public override string ToString() => Value.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
 }

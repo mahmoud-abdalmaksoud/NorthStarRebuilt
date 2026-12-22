@@ -1,17 +1,25 @@
 <Project>
   <PropertyGroup>
+    <!-- Single source of truth for Semantic Versioning (overridden by release tags via -p:Version=X.Y.Z) -->
+    <VersionPrefix>1.0.0</VersionPrefix>
+    <IncludeSourceRevisionInInformationalVersion>true</IncludeSourceRevisionInInformationalVersion>
+
     <!-- Reproducible & deterministic builds -->
     <Deterministic>true</Deterministic>
     <ContinuousIntegrationBuild Condition="'$(CI)' == 'true'">true</ContinuousIntegrationBuild>
 
-    <!-- Progressive Roslyn static analysis (warnings surfaced without breaking legacy code) -->
+    <!-- Progressive Roslyn static analysis & gradual WarningsAsErrors enforcement -->
     <AnalysisLevel>latest-recommended</AnalysisLevel>
+    <EnforceCodeStyleInBuild>false</EnforceCodeStyleInBuild>
 
     <!-- .NET 10 Supply Chain Security: audit direct & transitive packages and fail builds on High/Critical advisories -->
     <NuGetAudit>true</NuGetAudit>
     <NuGetAuditMode>all</NuGetAuditMode>
     <NuGetAuditLevel>moderate</NuGetAuditLevel>
-    <WarningsAsErrors>$(WarningsAsErrors);NU1903;NU1904</WarningsAsErrors>
+    <!-- Gradual WarningsAsErrors: NuGet High/Critical (NU1903/NU1904) and nullability safety (CS86xx) across all 65 projects -->
+    <WarningsAsErrors>$(WarningsAsErrors);NU1903;NU1904;CS8600;CS8602;CS8603;CS8604;CS8618</WarningsAsErrors>
+    <!-- Strict production reliability rules on all 40 production projects: resource leaks (CA1001), locale determinism (CA1305), invalid arg exceptions (CA2208) -->
+    <WarningsAsErrors Condition="!$(MSBuildProjectName.EndsWith('.Tests'))">$(WarningsAsErrors);CA1001;CA1305;CA2208</WarningsAsErrors>
 
     <!-- Reproducible NuGet restore via committed packages.lock.json (enforced in CI with locked mode) -->
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>

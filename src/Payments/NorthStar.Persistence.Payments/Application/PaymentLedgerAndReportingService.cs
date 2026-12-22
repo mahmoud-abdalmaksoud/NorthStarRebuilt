@@ -281,7 +281,7 @@ internal sealed class PaymentLedgerAndReportingService(
 
         var dailySeries = dailyMap.OrderBy(kv => kv.Key)
             .Select(kv => new RevenueDailyPointDto(
-                kv.Key.ToString("yyyy-MM-dd"),
+                kv.Key.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
                 kv.Value.Gross,
                 kv.Value.Refunds,
                 kv.Value.Gross - kv.Value.Refunds,
