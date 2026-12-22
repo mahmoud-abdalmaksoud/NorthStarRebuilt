@@ -329,6 +329,9 @@ jobs:
           vuln-type: os,library
           severity: HIGH,CRITICAL
 
+      - name: Prepare release bundle directory
+        run: mkdir -p release-bundle
+
       - name: Generate CycloneDX SBOM for verified release image
         uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
         with:
@@ -336,6 +339,7 @@ jobs:
           format: cyclonedx-json
           output-file: release-bundle/sbom-${{ needs.validate-release.outputs.version }}.cdx.json
           upload-artifact: false
+          upload-release-assets: false
 
       - name: Log in to GitHub Container Registry (GHCR)
         if: needs.validate-release.outputs.should_publish == 'true'
