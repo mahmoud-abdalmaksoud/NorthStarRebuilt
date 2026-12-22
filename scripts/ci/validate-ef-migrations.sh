@@ -64,8 +64,8 @@ if [[ "$MODE" == "check" || "$MODE" == "all" ]]; then
       echo "ERROR: Generated migration SQL script '$script_file' is empty." >&2
       exit 1
     fi
-    if ! grep -q "__EFMigrationsHistory" "$script_file"; then
-      echo "ERROR: Generated migration SQL script '$script_file' is missing idempotent __EFMigrationsHistory guards." >&2
+    if ! grep -q "MigrationsHistory" "$script_file" || ! grep -q "IF NOT EXISTS" "$script_file"; then
+      echo "ERROR: Generated migration SQL script '$script_file' is missing idempotent MigrationsHistory / IF NOT EXISTS guards." >&2
       exit 1
     fi
   done
