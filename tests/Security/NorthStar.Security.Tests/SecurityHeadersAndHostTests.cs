@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text;
+using System.Text.Json;
 
 namespace NorthStar.Security.Tests;
 
@@ -71,5 +72,25 @@ public sealed class SecurityHeadersAndHostTests(DefaultSecurityApiFixture shared
         Assert.Contains("Production security startup check failed", exception.Message);
         Assert.Contains("AllowedHosts", exception.Message);
         Assert.Contains("Payments:Provider", exception.Message);
+    }
+
+    [Fact]
+    public async Task Version_endpoint_returns_ok_with_build_metadata()
+    {
+        var factory = shared.Factory;
+        using var client = factory.CreateClient();
+
+        using var response = await client.GetAsync("/version");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+
+        var body = await response.Content.ReadAsStringAsync();
+        using var doc = JsonDocument.Parse(body);
+        var root = doc.RootElement;
+
+        Assert.False(string.IsNullOrWhiteSpace(root.GetProperty("version").GetString()));
+        Assert.False(string.IsNullOrWhiteSpace(root.GetProperty("commit").GetString()));
+        Assert.False(string.IsNullOrWhiteSpace(root.GetProperty("environment").GetString()));
+        Assert.Equal("ok", root.GetProperty("status").GetString());
     }
 }

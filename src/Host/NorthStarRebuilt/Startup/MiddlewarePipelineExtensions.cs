@@ -1,3 +1,4 @@
+using System.Reflection;
 using NorthStar.Api.Common;
 using NorthStarRebuilt.HealthChecks;
 using NorthStarRebuilt.Logging;
@@ -78,6 +79,25 @@ internal static class MiddlewarePipelineExtensions
         {
             app.MapGet("/", () => "Hello World!").AllowAnonymous();
         }
+
+        var informationalVersion = typeof(Program).Assembly
+            .GetCustomAttribute<AssemblyInformationalVersionAttribute>()
+            ?.InformationalVersion ?? "unknown";
+        var versionParts = informationalVersion.Split('+', 2);
+        var version = versionParts[0];
+        var commit = versionParts.Length > 1 && !string.IsNullOrWhiteSpace(versionParts[1])
+            ? versionParts[1]
+            : "unknown";
+
+        app.MapGet("/version", (IWebHostEnvironment env) => Results.Ok(new
+        {
+            version,
+            commit,
+            environment = env.EnvironmentName,
+            status = "ok"
+        }))
+            .AllowAnonymous()
+            .RequireRateLimiting(AuthPolicies.HealthProbeRateLimit);
 
         app.MapApiHealthChecks();
         app.MapControllers();
