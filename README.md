@@ -87,7 +87,7 @@ Enterprise-grade **e-commerce REST API** built as a **.NET 10 Modular Monolith**
 
 ## System Architecture
 
-NorthStarRebuilt follows a **Modular Monolith** architecture organized around domain-aligned modules wired together in [`NorthStarRebuilt/Startup/ModuleRegistrationExtensions.cs`](NorthStarRebuilt/Startup/ModuleRegistrationExtensions.cs).
+NorthStarRebuilt follows a **Modular Monolith** architecture organized around domain-aligned modules wired together in [`src/Host/NorthStarRebuilt/Startup/ModuleRegistrationExtensions.cs`](src/Host/NorthStarRebuilt/Startup/ModuleRegistrationExtensions.cs).
 
 ```mermaid
 flowchart TB
@@ -170,11 +170,11 @@ When `Payments:Provider` is set to `Stripe`, `ModuleRegistrationExtensions` regi
 | **Payments** | `/api/payments`, `/api/admin/payments`, `/api/payments/webhooks/stripe` |
 | **Health** | `/health/live`, `/health/ready`, `/api/health` |
 
-Detailed module-specific guides exist in [`docs/payments-stripe-integration.md`](docs/payments-stripe-integration.md), [`docs/ELASTICSEARCH_DEEP_DIVE.md`](docs/ELASTICSEARCH_DEEP_DIVE.md), [`NorthStar_Elasticsearch_Semantic_Search_Architecture.md`](NorthStar_Elasticsearch_Semantic_Search_Architecture.md), [`NorthStar_SQLServer_Elasticsearch_Data_Consistency_Architecture_Audit.md`](NorthStar_SQLServer_Elasticsearch_Data_Consistency_Architecture_Audit.md), and module `README.md` files (e.g., [`NorthStar.Api.Catalog/README.md`](NorthStar.Api.Catalog/README.md), [`NorthStar.Infrastructure.Auth/README.md`](NorthStar.Infrastructure.Auth/README.md)).
+Detailed module-specific guides exist in [`docs/payments-stripe-integration.md`](docs/payments-stripe-integration.md), [`docs/ELASTICSEARCH_DEEP_DIVE.md`](docs/ELASTICSEARCH_DEEP_DIVE.md), [`NorthStar_Elasticsearch_Semantic_Search_Architecture.md`](NorthStar_Elasticsearch_Semantic_Search_Architecture.md), [`NorthStar_SQLServer_Elasticsearch_Data_Consistency_Architecture_Audit.md`](NorthStar_SQLServer_Elasticsearch_Data_Consistency_Architecture_Audit.md), and module `README.md` files (e.g., [`src/Catalog/NorthStar.Api.Catalog/README.md`](src/Catalog/NorthStar.Api.Catalog/README.md), [`src/Auth/NorthStar.Infrastructure.Auth/README.md`](src/Auth/NorthStar.Infrastructure.Auth/README.md)).
 
 ### Request & Middleware Pipeline
 
-Configured in [`NorthStarRebuilt/Startup/MiddlewarePipelineExtensions.cs`](NorthStarRebuilt/Startup/MiddlewarePipelineExtensions.cs):
+Configured in [`src/Host/NorthStarRebuilt/Startup/MiddlewarePipelineExtensions.cs`](src/Host/NorthStarRebuilt/Startup/MiddlewarePipelineExtensions.cs):
 
 1. `UseForwardedHeaders` (reverse proxy support)
 2. `CorrelationIdMiddleware`
@@ -407,7 +407,7 @@ The container listens on port `8080` (`ASPNETCORE_HTTP_PORTS=8080`), runs as non
 
 ### Host CLI Commands (Migrations, Provisioning, Reindexing)
 
-Implemented in [`NorthStarRebuilt/Startup/HostCommand.cs`](NorthStarRebuilt/Startup/HostCommand.cs). Run **one command at a time**:
+Implemented in [`src/Host/NorthStarRebuilt/Startup/HostCommand.cs`](src/Host/NorthStarRebuilt/Startup/HostCommand.cs). Run **one command at a time**:
 
 | Command Flag | Environment | Purpose & Required Env Vars |
 | :--- | :--- | :--- |
@@ -561,7 +561,9 @@ A formal product or architectural roadmap has not yet been documented in this re
 
 ## Contributing
 
-Contributions should follow the established repository workflow:
+Please read [`CONTRIBUTING.md`](CONTRIBUTING.md) for full details on local setup, coding conventions, EF Core migrations, dependency lockfiles, testing, and pull request requirements.
+
+Quick summary:
 
 1. Create a branch from `master`.
 2. Make minimal, well-scoped changes adhering to [`.editorconfig`](.editorconfig) and module boundary conventions.
