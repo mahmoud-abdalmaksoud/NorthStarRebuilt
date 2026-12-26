@@ -44,6 +44,11 @@ internal sealed class StaffSessionValidator(
         if (profile.Status != StaffAccountStatus.Active || (IsMfaRequired && !profile.MfaEnrolled))
             return Invalid("StaffAccountInactive");
 
+        var isLockedOut = await db.Users.AsNoTracking()
+            .AnyAsync(u => u.Id == userId && u.LockoutEnabled && u.LockoutEnd != null && u.LockoutEnd > now, cancellationToken);
+        if (isLockedOut)
+            return Invalid("StaffAccountLockedOut");
+
         if (profile.PermissionVersion != tokenPermissionVersion || session.PermissionVersion != profile.PermissionVersion)
             return Invalid("PermissionVersionStale");
 

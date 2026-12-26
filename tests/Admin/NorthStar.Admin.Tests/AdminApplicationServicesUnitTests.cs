@@ -184,7 +184,24 @@ public sealed class AdminApplicationServicesUnitTests
         Assert.NotNull(ops.InventoryAlerts);
         Assert.NotNull(ops.Customers);
 
-        var analytics = await dashboard.GetAnalyticsAsync(allPerms, "7d", null, null);
+        // Read-only operational permissions must not grant analytics report sections (F-adc2ea021c)
+        var restrictedAnalytics = await dashboard.GetAnalyticsAsync(allPerms, "7d", null, null);
+        Assert.Equal("7d", restrictedAnalytics.Preset);
+        Assert.NotNull(restrictedAnalytics.Revenue);
+        Assert.NotNull(restrictedAnalytics.Orders);
+        Assert.Null(restrictedAnalytics.Catalog);
+        Assert.Null(restrictedAnalytics.Inventory);
+        Assert.Null(restrictedAnalytics.Customers);
+
+        // Full analytics report permissions populate all sections
+        var reportPerms = new HashSet<string>(allPerms)
+        {
+            AdminPermissions.ReportsOrdersRead,
+            AdminPermissions.ReportsCatalogRead,
+            AdminPermissions.ReportsInventoryRead,
+            AdminPermissions.ReportsCustomersRead
+        };
+        var analytics = await dashboard.GetAnalyticsAsync(reportPerms, "7d", null, null);
         Assert.Equal("7d", analytics.Preset);
         Assert.NotNull(analytics.Revenue);
         Assert.NotNull(analytics.Orders);

@@ -392,7 +392,16 @@ internal sealed class InventoryReportingService(
         if (request.SellableQuantity <= 0)
             return Result<RestockReturnLineResult>.Failure(new Error("inventory.validation", "SellableQuantity must be greater than zero.", ErrorKind.Validation));
 
-        // Idempotency guard: never double-restock the same ReturnOperationId!
+        var warehouseId = WarehouseId.From(request.DestinationWarehouseId);
+        var warehouse = await db.Warehouses.AsNoTracking()
+            .SingleOrDefaultAsync(w => w.Id == warehouseId && w.IsActive, cancellationToken);
+        if (warehouse is null)
+            return Result<RestockReturnLineResult>.Failure(new Error("inventory.warehouse_not_found", "Active receiving warehouse was not found.", ErrorKind.NotFound));
+
+        var utcNow = timeProvider.GetUtcNow().UtcDateTime;
+        await using var tx = await db.Database.BeginTransactionAsync(System.Data.IsolationLevel.Serializable, cancellationToken);
+
+        // Idempotency guard inside serializable transaction: never double-restock the same ReturnOperationId!
         var existingMovement = await db.StockMovements.AsNoTracking()
             .SingleOrDefaultAsync(
                 m => m.ReferenceId == request.ReturnOperationId &&
@@ -403,21 +412,13 @@ internal sealed class InventoryReportingService(
 
         if (existingMovement is not null)
         {
+            await tx.CommitAsync(cancellationToken);
             return Result<RestockReturnLineResult>.Success(new RestockReturnLineResult(
                 AlreadyApplied: true,
                 MovementId: existingMovement.Id.Value,
                 OnHandAfter: existingMovement.OnHandAfter,
                 AvailableAfter: existingMovement.OnHandAfter - existingMovement.ReservedAfter));
         }
-
-        var warehouseId = WarehouseId.From(request.DestinationWarehouseId);
-        var warehouse = await db.Warehouses.AsNoTracking()
-            .SingleOrDefaultAsync(w => w.Id == warehouseId && w.IsActive, cancellationToken);
-        if (warehouse is null)
-            return Result<RestockReturnLineResult>.Failure(new Error("inventory.warehouse_not_found", "Active receiving warehouse was not found.", ErrorKind.NotFound));
-
-        var utcNow = timeProvider.GetUtcNow().UtcDateTime;
-        await using var tx = await db.Database.BeginTransactionAsync(cancellationToken);
 
         var item = await db.InventoryItems.SingleOrDefaultAsync(
             i => i.ProductId == request.ProductId &&

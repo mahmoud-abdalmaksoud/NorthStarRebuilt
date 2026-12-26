@@ -124,6 +124,8 @@ internal sealed class IdentityAccounts(AuthDbContext database, UserManager<Ident
         if (user is null) return Result<Unit>.Failure(AuthErrors.UserNotFound);
         cancellationToken.ThrowIfCancellationRequested();
         var result = await users.ChangePasswordAsync(user, currentPassword, newPassword);
+        if (result.Succeeded)
+            await RevokeStaffStateForUserAsync(user.Id, "PasswordChanged", cancellationToken);
         return PasswordResult(result, AuthErrors.InvalidCurrentPassword);
     }
 
@@ -131,7 +133,12 @@ internal sealed class IdentityAccounts(AuthDbContext database, UserManager<Ident
     {
         cancellationToken.ThrowIfCancellationRequested();
         var user = await users.FindByEmailAsync(email);
-        if (user?.Email is not { } recipient || !await users.HasPasswordAsync(user)) return null;
+        if (user?.Email is not { } recipient ||
+            !await users.HasPasswordAsync(user) ||
+            await IsCustomerSuspendedOrStaffOnlyAsync(user.Id, cancellationToken))
+        {
+            return null;
+        }
 
         cancellationToken.ThrowIfCancellationRequested();
         var token = await users.GeneratePasswordResetTokenAsync(user);
@@ -146,11 +153,39 @@ internal sealed class IdentityAccounts(AuthDbContext database, UserManager<Ident
 
         cancellationToken.ThrowIfCancellationRequested();
         var user = await users.FindByEmailAsync(email);
-        if (user is null || !await users.HasPasswordAsync(user)) return Result<Unit>.Failure(AuthErrors.InvalidResetCode);
+        if (user is null ||
+            !await users.HasPasswordAsync(user) ||
+            await IsCustomerSuspendedOrStaffOnlyAsync(user.Id, cancellationToken))
+        {
+            return Result<Unit>.Failure(AuthErrors.InvalidResetCode);
+        }
 
         cancellationToken.ThrowIfCancellationRequested();
         var result = await users.ResetPasswordAsync(user, token, newPassword);
+        if (result.Succeeded)
+            await RevokeStaffStateForUserAsync(user.Id, "PasswordReset", cancellationToken);
         return PasswordResult(result, AuthErrors.InvalidResetCode);
+    }
+
+    private async Task RevokeStaffStateForUserAsync(string userId, string reason, CancellationToken cancellationToken)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var profileId = await database.StaffProfiles
+            .Where(p => p.UserId == userId)
+            .Select(p => (Guid?)p.Id)
+            .SingleOrDefaultAsync(cancellationToken);
+        if (profileId is null) return;
+
+        await database.StaffSessions
+            .Where(s => s.StaffProfileId == profileId.Value && s.RevokedAtUtc == null)
+            .ExecuteUpdateAsync(updates => updates
+                .SetProperty(s => s.RevokedAtUtc, now)
+                .SetProperty(s => s.RevocationReason, reason), cancellationToken);
+
+        await database.StaffMfaChallenges
+            .Where(c => c.StaffProfileId == profileId.Value && c.ConsumedAtUtc == null && c.ExpiresAtUtc > now)
+            .ExecuteUpdateAsync(updates => updates
+                .SetProperty(c => c.ConsumedAtUtc, now), cancellationToken);
     }
 
     public async Task<Result<Unit>> AssignRoleAsync(string userId, string role, CancellationToken cancellationToken)

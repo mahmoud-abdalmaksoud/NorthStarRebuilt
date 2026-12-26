@@ -18,6 +18,10 @@ public abstract class OrdersControllerBase : ControllerBase
         User.HasClaim(AuthPolicies.TokenUseClaim, AuthPolicies.StaffTokenUseValue) &&
         User.HasClaim(AuthPolicies.PermissionClaim, NorthStar.Application.Common.Security.AdminPermissions.OrdersRead);
 
+    protected bool CanManageOrders =>
+        User.HasClaim(AuthPolicies.TokenUseClaim, AuthPolicies.StaffTokenUseValue) &&
+        User.HasClaim(AuthPolicies.PermissionClaim, NorthStar.Application.Common.Security.AdminPermissions.OrdersManage);
+
     protected IActionResult Respond<T>(Result<T> result) =>
         result.IsSuccess ? Ok(result.Value) : ApiHttpErrors.FromApplication(HttpContext, result.Errors);
 

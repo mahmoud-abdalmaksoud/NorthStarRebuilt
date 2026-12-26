@@ -1,6 +1,9 @@
+using System.Buffers.Text;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
@@ -353,6 +356,145 @@ public sealed class StaffAuthAndRbacIntegrationTests(AdminApiTestFactory factory
             var remaining = await db.AuditEvents.AsNoTracking().Select(e => e.EntityId).ToListAsync();
             Assert.Contains("new-1", remaining);
             Assert.DoesNotContain("old-1", remaining);
+        }
+    }
+
+    [AdminSqlServerFact]
+    public async Task Staff_lifecycle_revokes_pending_invitations_challenges_and_sessions_on_demotion_suspension_and_password_change()
+    {
+        await factory.ResetStateAsync();
+
+        const string ownerEmail = "owner-lc@northstar.test";
+        const string ownerPass = "Owner-Password-123!@#";
+        const string secondEmail = "second-lc@northstar.test";
+        const string secondPass = "Second-Password-123!@#";
+
+        Guid ownerStaffId, secondStaffId;
+        string ownerUserId, secondUserId;
+        using var bootClient = factory.CreateClient(); // ensure host booted
+
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var prov = scope.ServiceProvider.GetRequiredService<AuthProvisioning>();
+            (ownerStaffId, ownerUserId, _, _) = await prov.ProvisionStaffAsync(ownerEmail, ownerPass, "Owner Admin", [StaffRoles.SuperAdmin], TotpService.GenerateBase32Secret());
+            (secondStaffId, secondUserId, _, _) = await prov.ProvisionStaffAsync(secondEmail, secondPass, "Second Admin", [StaffRoles.SuperAdmin], TotpService.GenerateBase32Secret());
+        }
+
+        // Create pending invitations and a pending MFA challenge for secondStaffId.
+        var now = factory.Clock.GetUtcNow();
+        static byte[] HashToken(string value) => SHA256.HashData(Encoding.UTF8.GetBytes(value));
+        static string GenerateToken() => Base64Url.EncodeToString(RandomNumberGenerator.GetBytes(32));
+        var rawTokenDemoted = GenerateToken();
+        var rawTokenSuspended = GenerateToken();
+        var rawTokenDirect = GenerateToken();
+        var rawTokenAfterDemote = GenerateToken();
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AuthDbContext>();
+            db.StaffInvitations.AddRange(
+                new StaffInvitation
+                {
+                    Id = Guid.CreateVersion7(),
+                    Email = "inv1@northstar.test",
+                    NormalizedEmail = "INV1@NORTHSTAR.TEST",
+                    DisplayName = "Inv One",
+                    RolesJson = JsonSerializer.Serialize(new[] { StaffRoles.OrderManager }),
+                    TokenHash = HashToken(rawTokenDemoted),
+                    InvitedByUserId = secondUserId,
+                    CreatedAtUtc = now,
+                    ExpiresAtUtc = now.AddHours(24)
+                },
+                new StaffInvitation
+                {
+                    Id = Guid.CreateVersion7(),
+                    Email = "inv2@northstar.test",
+                    NormalizedEmail = "INV2@NORTHSTAR.TEST",
+                    DisplayName = "Inv Two",
+                    RolesJson = JsonSerializer.Serialize(new[] { StaffRoles.OrderManager }),
+                    TokenHash = HashToken(rawTokenSuspended),
+                    InvitedByUserId = secondUserId,
+                    CreatedAtUtc = now,
+                    ExpiresAtUtc = now.AddHours(24)
+                },
+                new StaffInvitation
+                {
+                    Id = Guid.CreateVersion7(),
+                    Email = "inv3@northstar.test",
+                    NormalizedEmail = "INV3@NORTHSTAR.TEST",
+                    DisplayName = "Inv Three",
+                    RolesJson = JsonSerializer.Serialize(new[] { StaffRoles.OrderManager }),
+                    TokenHash = HashToken(rawTokenDirect),
+                    InvitedByUserId = secondUserId,
+                    CreatedAtUtc = now,
+                    ExpiresAtUtc = now.AddHours(24)
+                });
+            db.StaffMfaChallenges.Add(new StaffMfaChallenge
+            {
+                Id = Guid.CreateVersion7(),
+                StaffProfileId = secondStaffId,
+                Purpose = StaffChallengePurpose.MfaVerify,
+                CreatedAtUtc = now,
+                ExpiresAtUtc = now.AddMinutes(10)
+            });
+            await db.SaveChangesAsync();
+        }
+
+        // 1. Demote second admin -> revokes their pending invitations and challenges.
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var mgmt = scope.ServiceProvider.GetRequiredService<IStaffManagementService>();
+            var actor = new StaffActorContext(ownerUserId, "Owner Admin", "owner-sess");
+            var demote = await mgmt.UpdateRolesAsync(secondStaffId, [StaffRoles.OrderManager], "Role review", actor);
+            Assert.True(demote.IsSuccess);
+
+            // Re-seed one unrevoked invitation & challenge to exercise AcceptInvitationAsync inviter check and SuspendAsync cleanup.
+            var db = scope.ServiceProvider.GetRequiredService<AuthDbContext>();
+            db.StaffInvitations.Add(new StaffInvitation
+            {
+                Id = Guid.CreateVersion7(),
+                Email = "inv4@northstar.test",
+                NormalizedEmail = "INV4@NORTHSTAR.TEST",
+                DisplayName = "Inv Four",
+                RolesJson = JsonSerializer.Serialize(new[] { StaffRoles.OrderManager }),
+                TokenHash = HashToken(rawTokenAfterDemote),
+                InvitedByUserId = secondUserId,
+                CreatedAtUtc = now,
+                ExpiresAtUtc = now.AddHours(24)
+            });
+            db.StaffMfaChallenges.Add(new StaffMfaChallenge
+            {
+                Id = Guid.CreateVersion7(),
+                StaffProfileId = secondStaffId,
+                Purpose = StaffChallengePurpose.MfaVerify,
+                CreatedAtUtc = now,
+                ExpiresAtUtc = now.AddMinutes(10)
+            });
+            await db.SaveChangesAsync();
+
+            var staffAuth = scope.ServiceProvider.GetRequiredService<IStaffAuthService>();
+            var acceptRes = await staffAuth.AcceptInvitationAsync(rawTokenAfterDemote, "Invitee-Pass-123!@#", "Inv Four");
+            Assert.False(acceptRes.IsSuccess);
+
+            // 2. Suspend second admin -> revokes pending invitations and challenges.
+            var suspend = await mgmt.SuspendAsync(secondStaffId, "Security review", actor);
+            Assert.True(suspend.IsSuccess);
+
+            // 3. LogoutAllAsync invalidates pending MFA challenges.
+            var logoutAll = await staffAuth.LogoutAllAsync(secondUserId, Guid.Empty);
+            Assert.True(logoutAll.IsSuccess);
+
+            // 4. Password change on a staff user invokes RevokeStaffStateForUserAsync.
+            var accounts = scope.ServiceProvider.GetRequiredService<IAuthAccounts>();
+            var pwdChange = await accounts.ChangePasswordAsync(ownerUserId, ownerPass, "Owner-NewPass-456!@#", CancellationToken.None);
+            Assert.True(pwdChange.IsSuccess);
+        }
+
+        // Verify all pending invitations and challenges were revoked/consumed.
+        await using (var scope = factory.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<AuthDbContext>();
+            Assert.Equal(0, await db.StaffInvitations.CountAsync(i => i.InvitedByUserId == secondUserId && i.RevokedAtUtc == null));
+            Assert.Equal(0, await db.StaffMfaChallenges.CountAsync(c => c.StaffProfileId == secondStaffId && c.ConsumedAtUtc == null));
         }
     }
 }

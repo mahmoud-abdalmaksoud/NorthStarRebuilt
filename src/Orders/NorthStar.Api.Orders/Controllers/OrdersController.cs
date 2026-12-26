@@ -43,6 +43,6 @@ public sealed class OrdersController(ISender sender) : OrdersControllerBase
         [FromBody] CancelOrderRequest request,
         CancellationToken cancellationToken) =>
         Respond(await sender.Send(
-            new CancelOrderCommand(orderId, CurrentUserId, IsAdmin, request.Reason),
+            new CancelOrderCommand(orderId, CurrentUserId, CanManageOrders, request.Reason),
             cancellationToken));
 }
