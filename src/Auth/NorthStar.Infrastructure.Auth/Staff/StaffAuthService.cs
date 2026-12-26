@@ -123,6 +123,13 @@ internal sealed class StaffAuthService(
             ? StaffChallengePurpose.MfaVerify
             : StaffChallengePurpose.MfaEnroll;
 
+        // Invalidate prior unconsumed challenges so attackers cannot stack fresh attempt budgets.
+        var priorChallenges = await db.StaffMfaChallenges
+            .Where(c => c.StaffProfileId == profile.Id && c.ConsumedAtUtc == null && c.ExpiresAtUtc > now)
+            .ToListAsync(cancellationToken);
+        foreach (var prior in priorChallenges)
+            prior.ConsumedAtUtc = now;
+
         var challenge = new StaffMfaChallenge
         {
             Id = Guid.CreateVersion7(),
@@ -204,6 +211,7 @@ internal sealed class StaffAuthService(
             challenge.ExpiresAtUtc <= now ||
             challenge.Purpose != StaffChallengePurpose.MfaEnroll ||
             string.IsNullOrWhiteSpace(challenge.PendingTotpSecretProtected) ||
+            challenge.StaffProfile.MfaEnrolled ||
             challenge.StaffProfile.Status == StaffAccountStatus.Suspended)
         {
             return Result<StaffSessionEnvelope>.Failure(StaffErrors.ChallengeInvalid);
@@ -212,18 +220,25 @@ internal sealed class StaffAuthService(
         if (challenge.AttemptCount >= MaxChallengeAttempts)
             return Result<StaffSessionEnvelope>.Failure(StaffErrors.TooManyMfaAttempts);
 
+        var user = await users.FindByIdAsync(challenge.StaffProfile.UserId);
+        if (user is null)
+            return Result<StaffSessionEnvelope>.Failure(StaffErrors.ChallengeInvalid);
+        if (await users.IsLockedOutAsync(user))
+            return Result<StaffSessionEnvelope>.Failure(StaffErrors.TooManyMfaAttempts);
+
         var secret = _protector.Unprotect(challenge.PendingTotpSecretProtected);
         if (!TotpService.VerifyCode(secret, code, now))
         {
             challenge.AttemptCount++;
+            await users.AccessFailedAsync(user);
             await db.SaveChangesAsync(cancellationToken);
             return Result<StaffSessionEnvelope>.Failure(
-                challenge.AttemptCount >= MaxChallengeAttempts ? StaffErrors.TooManyMfaAttempts : StaffErrors.InvalidMfaCode);
+                challenge.AttemptCount >= MaxChallengeAttempts || await users.IsLockedOutAsync(user)
+                    ? StaffErrors.TooManyMfaAttempts
+                    : StaffErrors.InvalidMfaCode);
         }
 
-        var user = await users.FindByIdAsync(challenge.StaffProfile.UserId);
-        if (user is null)
-            return Result<StaffSessionEnvelope>.Failure(StaffErrors.ChallengeInvalid);
+        await users.ResetAccessFailedCountAsync(user);
 
         var profile = challenge.StaffProfile;
         profile.TotpSecretProtected = _protector.Protect(secret);
@@ -296,6 +311,12 @@ internal sealed class StaffAuthService(
             return Result<StaffSessionEnvelope>.Failure(StaffErrors.TooManyMfaAttempts);
 
         var profile = challenge.StaffProfile;
+        var user = await users.FindByIdAsync(profile.UserId);
+        if (user is null)
+            return Result<StaffSessionEnvelope>.Failure(StaffErrors.ChallengeInvalid);
+        if (await users.IsLockedOutAsync(user))
+            return Result<StaffSessionEnvelope>.Failure(StaffErrors.TooManyMfaAttempts);
+
         var secret = _protector.Unprotect(profile.TotpSecretProtected!);
         var verifiedByRecovery = false;
         var verified = TotpService.VerifyCode(secret, code, now);
@@ -318,14 +339,15 @@ internal sealed class StaffAuthService(
         if (!verified)
         {
             challenge.AttemptCount++;
+            await users.AccessFailedAsync(user);
             await db.SaveChangesAsync(cancellationToken);
             return Result<StaffSessionEnvelope>.Failure(
-                challenge.AttemptCount >= MaxChallengeAttempts ? StaffErrors.TooManyMfaAttempts : StaffErrors.InvalidMfaCode);
+                challenge.AttemptCount >= MaxChallengeAttempts || await users.IsLockedOutAsync(user)
+                    ? StaffErrors.TooManyMfaAttempts
+                    : StaffErrors.InvalidMfaCode);
         }
 
-        var user = await users.FindByIdAsync(profile.UserId);
-        if (user is null)
-            return Result<StaffSessionEnvelope>.Failure(StaffErrors.ChallengeInvalid);
+        await users.ResetAccessFailedCountAsync(user);
 
         challenge.ConsumedAtUtc = now;
         var (session, refreshToken) = CreateSessionEntity(profile, now, ipAddress, userAgent);
@@ -427,13 +449,21 @@ internal sealed class StaffAuthService(
         if (profile.Status != StaffAccountStatus.Active || !profile.MfaEnrolled || string.IsNullOrWhiteSpace(profile.TotpSecretProtected))
             return Result<StaffSessionEnvelope>.Failure(StaffErrors.SessionInvalid);
 
-        var secret = _protector.Unprotect(profile.TotpSecretProtected);
-        if (!TotpService.VerifyCode(secret, code, now))
-            return Result<StaffSessionEnvelope>.Failure(StaffErrors.InvalidMfaCode);
-
         var user = await users.FindByIdAsync(userId);
         if (user is null)
             return Result<StaffSessionEnvelope>.Failure(StaffErrors.SessionInvalid);
+        if (await users.IsLockedOutAsync(user))
+            return Result<StaffSessionEnvelope>.Failure(StaffErrors.TooManyMfaAttempts);
+
+        var secret = _protector.Unprotect(profile.TotpSecretProtected);
+        if (!TotpService.VerifyCode(secret, code, now))
+        {
+            await users.AccessFailedAsync(user);
+            return Result<StaffSessionEnvelope>.Failure(
+                await users.IsLockedOutAsync(user) ? StaffErrors.TooManyMfaAttempts : StaffErrors.InvalidMfaCode);
+        }
+
+        await users.ResetAccessFailedCountAsync(user);
 
         var nextToken = RefreshTokenSecret.Generate();
         var nextHash = RefreshTokenSecret.Hash(nextToken);
@@ -516,6 +546,11 @@ internal sealed class StaffAuthService(
                 .SetProperty(s => s.RevokedAtUtc, now)
                 .SetProperty(s => s.RevocationReason, "UserLogoutAll"), cancellationToken);
 
+        await db.StaffMfaChallenges
+            .Where(c => c.StaffProfileId == profile.Id && c.ConsumedAtUtc == null && c.ExpiresAtUtc > now)
+            .ExecuteUpdateAsync(updates => updates
+                .SetProperty(c => c.ConsumedAtUtc, now), cancellationToken);
+
         await auditWriter.WriteAsync(new AuditEntry(
             Action: "staff.signed_out_all",
             EntityType: "StaffProfile",
@@ -547,6 +582,18 @@ internal sealed class StaffAuthService(
 
         if (invitation is null || invitation.AcceptedAtUtc.HasValue || invitation.RevokedAtUtc.HasValue || invitation.ExpiresAtUtc <= now)
             return Result<StaffLoginChallengeDto>.Failure(StaffErrors.InvitationInvalid);
+
+        // Verify the inviting staff member is still active and authorized to manage staff accounts.
+        var inviter = await db.StaffProfiles
+            .Include(p => p.Roles)
+            .SingleOrDefaultAsync(p => p.UserId == invitation.InvitedByUserId, cancellationToken);
+        if (inviter is null ||
+            inviter.Status != StaffAccountStatus.Active ||
+            !StaffRolePermissions.ResolvePermissions(inviter.Roles.Select(r => r.RoleName))
+                .Contains(AdminPermissions.StaffManage, StringComparer.Ordinal))
+        {
+            return Result<StaffLoginChallengeDto>.Failure(StaffErrors.InvitationInvalid);
+        }
 
         var roles = JsonSerializer.Deserialize<string[]>(invitation.RolesJson) ?? [];
         var validRoles = roles.Where(StaffRoles.IsValid).Distinct(StringComparer.Ordinal).ToArray();

@@ -138,7 +138,9 @@ internal static class DependencyInjection
                                 return;
                             }
 
-                            // Replace any untrusted static permission/role/mfa claims with live DB values.
+                            // Replace any untrusted static role/permission/mfa claims with live DB values.
+                            foreach (var claim in identity.FindAll("role").Concat(identity.FindAll(ClaimTypes.Role)).ToArray())
+                                identity.RemoveClaim(claim);
                             foreach (var claim in identity.FindAll(AuthPolicies.PermissionClaim).ToArray())
                                 identity.RemoveClaim(claim);
                             foreach (var claim in identity.FindAll(AuthPolicies.StaffRoleClaim).ToArray())
@@ -162,6 +164,18 @@ internal static class DependencyInjection
                                 context.Fail("Invalid customer token audience.");
                                 return;
                             }
+
+                            // Strip static role and staff claims from customer tokens so admin privileges require verified staff sessions.
+                            foreach (var claim in identity.FindAll("role").Concat(identity.FindAll(ClaimTypes.Role)).ToArray())
+                                identity.RemoveClaim(claim);
+                            foreach (var claim in identity.FindAll(AuthPolicies.PermissionClaim).ToArray())
+                                identity.RemoveClaim(claim);
+                            foreach (var claim in identity.FindAll(AuthPolicies.StaffRoleClaim).ToArray())
+                                identity.RemoveClaim(claim);
+                            foreach (var claim in identity.FindAll(AuthPolicies.MfaVerifiedAtClaim).ToArray())
+                                identity.RemoveClaim(claim);
+                            foreach (var claim in identity.FindAll(AuthPolicies.StaffDisplayNameClaim).ToArray())
+                                identity.RemoveClaim(claim);
 
                             if (enforceLiveCustomerSuspension && !string.IsNullOrWhiteSpace(sub))
                             {

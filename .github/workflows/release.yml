@@ -56,28 +56,40 @@ jobs:
 
       - name: Determine release mode & lowercase GHCR repository
         id: mode
+        env:
+          INPUT_RELEASE_TAG: ${{ inputs.release_tag }}
+          INPUT_PUBLISH_TO_GHCR: ${{ inputs.publish_to_ghcr }}
         run: |
           set -euo pipefail
           IMAGE_REPO="$(echo "${GITHUB_REPOSITORY}" | tr '[:upper:]' '[:lower:]')"
           echo "image_repo=${IMAGE_REPO}" >> "$GITHUB_OUTPUT"
 
           if [[ "${GITHUB_EVENT_NAME}" == "push" && "${GITHUB_REF_TYPE}" == "tag" ]]; then
-            echo "raw_tag=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
-            echo "should_publish=true" >> "$GITHUB_OUTPUT"
+            RAW_TAG="${GITHUB_REF_NAME}"
+            SHOULD_PUBLISH="true"
           else
-            echo "raw_tag=${{ inputs.release_tag }}" >> "$GITHUB_OUTPUT"
-            if [[ "${{ inputs.publish_to_ghcr }}" == "true" ]]; then
-              echo "should_publish=true" >> "$GITHUB_OUTPUT"
+            RAW_TAG="${INPUT_RELEASE_TAG}"
+            if [[ "${INPUT_PUBLISH_TO_GHCR}" == "true" ]]; then
+              SHOULD_PUBLISH="true"
             else
-              echo "should_publish=false" >> "$GITHUB_OUTPUT"
+              SHOULD_PUBLISH="false"
             fi
           fi
 
+          if [[ ! "${RAW_TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "ERROR: Release tag '${RAW_TAG}' does not match strict SemVer pattern." >&2
+            exit 1
+          fi
+
+          echo "raw_tag=${RAW_TAG}" >> "$GITHUB_OUTPUT"
+          echo "should_publish=${SHOULD_PUBLISH}" >> "$GITHUB_OUTPUT"
+
       - name: Validate Semantic Version & Directory.Build.props alignment
         id: semver
+        env:
+          RAW_TAG: ${{ steps.mode.outputs.raw_tag }}
         run: |
           set -euo pipefail
-          RAW_TAG="${{ steps.mode.outputs.raw_tag }}"
           python3 scripts/release/validate-semver.py "${RAW_TAG}" \
             --require-v-prefix \
             --check-props-match \

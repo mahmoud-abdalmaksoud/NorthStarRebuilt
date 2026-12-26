@@ -318,6 +318,24 @@ internal sealed class StaffManagementService(
             session.RevocationReason = "RolesChanged";
         }
 
+        var roleChangeChallenges = await db.StaffMfaChallenges
+            .Where(c => c.StaffProfileId == profile.Id && c.ConsumedAtUtc == null && c.ExpiresAtUtc > now)
+            .ToListAsync(cancellationToken);
+        foreach (var challenge in roleChangeChallenges)
+            challenge.ConsumedAtUtc = now;
+
+        // Revoke pending invitations issued by this staff member if they no longer hold StaffManage.
+        if (!StaffRolePermissions.ResolvePermissions(newRoles).Contains(AdminPermissions.StaffManage, StringComparer.Ordinal))
+        {
+            var pendingInvitations = await db.StaffInvitations
+                .Where(i => i.InvitedByUserId == profile.UserId && i.AcceptedAtUtc == null && i.RevokedAtUtc == null)
+                .ToListAsync(cancellationToken);
+            foreach (var invitation in pendingInvitations)
+            {
+                invitation.RevokedAtUtc = now;
+            }
+        }
+
         await db.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
@@ -384,6 +402,20 @@ internal sealed class StaffManagementService(
         {
             session.RevokedAtUtc = now;
             session.RevocationReason = "AccountSuspended";
+        }
+
+        var suspendChallenges = await db.StaffMfaChallenges
+            .Where(c => c.StaffProfileId == profile.Id && c.ConsumedAtUtc == null && c.ExpiresAtUtc > now)
+            .ToListAsync(cancellationToken);
+        foreach (var challenge in suspendChallenges)
+            challenge.ConsumedAtUtc = now;
+
+        var pendingInvitations = await db.StaffInvitations
+            .Where(i => i.InvitedByUserId == profile.UserId && i.AcceptedAtUtc == null && i.RevokedAtUtc == null)
+            .ToListAsync(cancellationToken);
+        foreach (var invitation in pendingInvitations)
+        {
+            invitation.RevokedAtUtc = now;
         }
 
         await db.SaveChangesAsync(cancellationToken);

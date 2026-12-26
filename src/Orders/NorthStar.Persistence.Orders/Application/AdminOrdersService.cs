@@ -1270,14 +1270,16 @@ internal sealed class AdminOrdersService(
                 .Select(g => new { OrderItemId = g.Key, Qty = g.Sum(x => x.Quantity) })
                 .ToDictionaryAsync(x => x.OrderItemId, x => x.Qty, cancellationToken);
 
-            var requestedTotals = input.Items.GroupBy(i => i.OrderItemId).ToDictionary(g => g.Key, g => g.Sum(x => x.Quantity));
+            var requestedTotals = input.Items
+                .GroupBy(i => i.OrderItemId)
+                .ToDictionary(g => g.Key, g => g.Sum(x => (long)x.Quantity));
             foreach (var (oiId, reqQty) in requestedTotals)
             {
                 if (!orderItemsById.TryGetValue(oiId, out var oi))
                     return Result<AdminOrderReturnDto>.Failure(new Error("orders.return_item_not_found", $"Order line {oiId:D} does not belong to this order.", ErrorKind.Validation));
 
-                var already = previousReturns.GetValueOrDefault(oiId, 0);
-                if (already + reqQty > oi.Quantity)
+                var already = (long)previousReturns.GetValueOrDefault(oiId, 0);
+                if (reqQty <= 0 || already + reqQty > oi.Quantity)
                 {
                     return Result<AdminOrderReturnDto>.Failure(Error.Conflict(
                         "orders.return_quantity_exceeded",

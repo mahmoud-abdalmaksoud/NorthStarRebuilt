@@ -117,27 +117,27 @@ internal sealed class AdminDashboardService(
         InventoryReportingSummaryDto? inventory = null;
         CustomerMetricsSnapshot? customers = null;
 
-        if (permissions.Contains(AdminPermissions.ReportsSalesRead) || permissions.Contains(AdminPermissions.OrdersRead))
+        if (permissions.Contains(AdminPermissions.ReportsSalesRead))
         {
             revenue = await TryLoadAsync("revenue", () => paymentsReporting.GetConfirmedRevenueAnalyticsAsync(window.FromUtc, window.ToUtc, window.TimeZone, cancellationToken), errors);
         }
 
-        if (permissions.Contains(AdminPermissions.ReportsOrdersRead) || permissions.Contains(AdminPermissions.OrdersRead) || permissions.Contains(AdminPermissions.ReportsSalesRead))
+        if (permissions.Contains(AdminPermissions.ReportsOrdersRead) || permissions.Contains(AdminPermissions.ReportsSalesRead))
         {
             orders = await TryLoadAsync("orders", () => ordersReporting.GetPeriodAnalyticsAsync(window.FromUtc, window.ToUtc, window.TimeZone, cancellationToken), errors);
         }
 
-        if (permissions.Contains(AdminPermissions.CatalogRead) || permissions.Contains(AdminPermissions.ReportsCatalogRead))
+        if (permissions.Contains(AdminPermissions.ReportsCatalogRead))
         {
             catalog = await TryLoadAsync("catalog", () => catalogReporting.GetMetricsAsync(5, cancellationToken), errors);
         }
 
-        if (permissions.Contains(AdminPermissions.InventoryRead) || permissions.Contains(AdminPermissions.ReportsInventoryRead))
+        if (permissions.Contains(AdminPermissions.ReportsInventoryRead))
         {
             inventory = await TryLoadAsync("inventory", () => inventoryReporting.GetReportingSummaryAsync(window.FromUtc, window.ToUtc, cancellationToken), errors);
         }
 
-        if (permissions.Contains(AdminPermissions.CustomersRead) || permissions.Contains(AdminPermissions.ReportsCustomersRead))
+        if (permissions.Contains(AdminPermissions.ReportsCustomersRead))
         {
             customers = await TryLoadAsync("customers", () => customerDirectory.GetMetricsAsync(window.FromUtc, window.ToUtc, 6, cancellationToken), errors);
         }

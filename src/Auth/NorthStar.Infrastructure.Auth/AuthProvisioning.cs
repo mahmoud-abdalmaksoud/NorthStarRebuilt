@@ -62,6 +62,7 @@ public sealed class AuthProvisioning(
             throw new ArgumentException("At least one valid predefined staff role is required.", nameof(staffRoles));
 
         var user = await users.FindByEmailAsync(email);
+        var userExisted = user is not null;
         if (user is null)
         {
             user = IdentityAccountCreation.NewUser(email);
@@ -73,6 +74,9 @@ public sealed class AuthProvisioning(
         var existingProfile = await database.StaffProfiles
             .Include(p => p.Roles)
             .SingleOrDefaultAsync(p => p.UserId == user.Id, cancellationToken);
+
+        if (userExisted && existingProfile is null)
+            throw new InvalidOperationException("Refusing to promote an existing non-staff account to staff; use a distinct staff email address.");
 
         var protector = dataProtection.CreateProtector(TotpProtectorPurpose);
         var enrollNow = !string.IsNullOrWhiteSpace(totpSecretOverride);

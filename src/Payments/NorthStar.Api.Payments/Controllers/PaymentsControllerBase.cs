@@ -16,7 +16,13 @@ public abstract class PaymentsControllerBase : ControllerBase
         User.FindFirstValue(AuthPolicies.SubjectClaim)
         ?? throw new InvalidOperationException("Authenticated user subject claim is missing.");
 
-    protected bool IsAdmin => User.IsInRole(AuthPolicies.AdminRole);
+    protected bool IsAdmin =>
+        User.HasClaim(AuthPolicies.TokenUseClaim, AuthPolicies.StaffTokenUseValue) &&
+        User.HasClaim(AuthPolicies.PermissionClaim, NorthStar.Application.Common.Security.AdminPermissions.OrdersRead);
+
+    protected bool CanManageOrders =>
+        User.HasClaim(AuthPolicies.TokenUseClaim, AuthPolicies.StaffTokenUseValue) &&
+        User.HasClaim(AuthPolicies.PermissionClaim, NorthStar.Application.Common.Security.AdminPermissions.OrdersManage);
 
     protected IActionResult Respond<T>(Result<T> result) =>
         result.IsSuccess

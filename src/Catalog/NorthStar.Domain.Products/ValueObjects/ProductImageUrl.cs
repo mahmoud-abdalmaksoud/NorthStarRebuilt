@@ -19,6 +19,7 @@ public readonly record struct ProductImageUrl
         if (normalized.Length > MaxLength ||
             !Uri.TryCreate(normalized, UriKind.Absolute, out var uri) ||
             (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) ||
+            !string.IsNullOrEmpty(uri.UserInfo) ||
             IsForbiddenInternalHost(uri))
         {
             throw new ArgumentException("A product image URL must be an absolute public HTTP or HTTPS URL of at most 2048 characters.", nameof(value));
@@ -32,11 +33,14 @@ public readonly record struct ProductImageUrl
         if (uri.IsLoopback)
             return true;
 
-        var host = uri.IdnHost;
+        var host = uri.IdnHost.TrimEnd('.');
         if (string.IsNullOrWhiteSpace(host) ||
             string.Equals(host, "localhost", StringComparison.OrdinalIgnoreCase) ||
             host.EndsWith(".localhost", StringComparison.OrdinalIgnoreCase) ||
-            host.EndsWith(".internal", StringComparison.OrdinalIgnoreCase))
+            host.EndsWith(".internal", StringComparison.OrdinalIgnoreCase) ||
+            host.EndsWith(".local", StringComparison.OrdinalIgnoreCase) ||
+            host.EndsWith(".arpa", StringComparison.OrdinalIgnoreCase) ||
+            !host.Contains('.', StringComparison.Ordinal))
         {
             return true;
         }

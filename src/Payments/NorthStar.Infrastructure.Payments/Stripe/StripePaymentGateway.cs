@@ -352,8 +352,12 @@ public sealed class StripePaymentGateway(
             return Result<VerifiedWebhookEvent>.Failure(PaymentsErrors.InvalidWebhookPayload);
 
         var (paymentId, orderId) = ExtractIdentifiers(charge.Metadata, null);
-        var (amount, currencyCode) = ConvertMinorUnits(charge.AmountRefunded, charge.Currency);
-        var refundId = charge.Refunds?.Data?.FirstOrDefault()?.Id ?? charge.Id;
+        var latestRefund = charge.Refunds?.Data?
+            .OrderByDescending(r => r.Created)
+            .FirstOrDefault();
+        var refundAmountMinor = latestRefund?.Amount ?? charge.AmountRefunded;
+        var (amount, currencyCode) = ConvertMinorUnits(refundAmountMinor, latestRefund?.Currency ?? charge.Currency);
+        var refundId = latestRefund?.Id;
         bool? isFullRefund = charge.Amount > 0
             ? charge.Refunded && charge.AmountRefunded >= charge.Amount
             : (charge.Refunded ? true : null);

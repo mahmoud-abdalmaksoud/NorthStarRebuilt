@@ -79,26 +79,28 @@ public sealed class AuthController(ISender sender) : ControllerBase
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
     public async Task<IActionResult> Refresh([FromBody] RefreshTokenRequest? request, CancellationToken cancellationToken)
     {
-        var token = ResolveRefreshToken(request);
+        var token = ResolveRefreshToken(request, out var fromCookie);
         var result = await sender.Send(new RefreshTokenCommand(token), cancellationToken);
-        if (!result.IsSuccess && UsesCookieRefreshTransport())
+        if (!result.IsSuccess && (fromCookie || UsesCookieRefreshTransport()))
             ClearRefreshCookie();
-        return RespondSession(result);
+        return RespondSession(result, forceCookieTransport: fromCookie);
     }
 
+    [Authorize(Policy = AuthPolicies.CustomerOnly)]
     [EnableRateLimiting(AuthPolicies.CredentialRateLimit)]
     [HttpPost("logout")]
     [RequestSizeLimit(CredentialRequestBodyLimitBytes)]
     [ProducesResponseType(StatusCodes.Status200OK)]
     public async Task<IActionResult> Logout([FromBody] RefreshTokenRequest? request, CancellationToken cancellationToken)
     {
-        var token = ResolveRefreshToken(request);
+        var token = ResolveRefreshToken(request, out _);
         var result = await sender.Send(new LogoutCommand(CurrentUserId, token), cancellationToken);
         if (result.IsSuccess)
             ClearRefreshCookie();
         return Respond(result);
     }
 
+    [Authorize(Policy = AuthPolicies.CustomerOnly)]
     [EnableRateLimiting(AuthPolicies.CredentialRateLimit)]
     [HttpPost("logout-all")]
     [RequestSizeLimit(CredentialRequestBodyLimitBytes)]
@@ -111,6 +113,7 @@ public sealed class AuthController(ISender sender) : ControllerBase
         return Respond(result);
     }
 
+    [Authorize(Policy = AuthPolicies.CustomerOnly)]
     [HttpGet("me")]
     [ProducesResponseType<AuthUser>(StatusCodes.Status200OK)]
     [ProducesResponseType<ProblemDetails>(StatusCodes.Status404NotFound)]
@@ -123,6 +126,7 @@ public sealed class AuthController(ISender sender) : ControllerBase
     public async Task<IActionResult> UserById(string userId, CancellationToken cancellationToken) =>
         Respond(await sender.Send(new GetUserByIdQuery(userId, CurrentUserId), cancellationToken));
 
+    [Authorize(Policy = AuthPolicies.CustomerOnly)]
     [EnableRateLimiting(AuthPolicies.CredentialRateLimit)]
     [HttpPost("change-password")]
     [RequestSizeLimit(CredentialRequestBodyLimitBytes)]
@@ -156,12 +160,12 @@ public sealed class AuthController(ISender sender) : ControllerBase
     public async Task<IActionResult> AssignRole(string userId, AssignRoleRequest request, CancellationToken cancellationToken) =>
         Respond(await sender.Send(new AssignRoleCommand(CurrentUserId, userId, request.Role), cancellationToken));
 
-    private IActionResult RespondSession(Result<AuthSession> result)
+    private IActionResult RespondSession(Result<AuthSession> result, bool forceCookieTransport = false)
     {
         if (!result.IsSuccess)
             return ApiHttpErrors.FromApplication(HttpContext, result.Errors);
 
-        if (UsesCookieRefreshTransport())
+        if (forceCookieTransport || UsesCookieRefreshTransport())
         {
             Response.Cookies.Append(RefreshCookieName, result.Value.RefreshToken, new CookieOptions
             {
@@ -186,8 +190,9 @@ public sealed class AuthController(ISender sender) : ControllerBase
         DateTimeOffset AccessTokenExpiresAt,
         DateTimeOffset RefreshTokenExpiresAt);
 
-    private string ResolveRefreshToken(RefreshTokenRequest? request)
+    private string ResolveRefreshToken(RefreshTokenRequest? request, out bool fromCookie)
     {
+        fromCookie = false;
         if (!string.IsNullOrWhiteSpace(request?.RefreshToken))
             return request.RefreshToken;
 
@@ -196,6 +201,7 @@ public sealed class AuthController(ISender sender) : ControllerBase
             Request.Cookies.TryGetValue(RefreshCookieName, out var cookieToken) &&
             !string.IsNullOrWhiteSpace(cookieToken))
         {
+            fromCookie = true;
             return cookieToken;
         }
 

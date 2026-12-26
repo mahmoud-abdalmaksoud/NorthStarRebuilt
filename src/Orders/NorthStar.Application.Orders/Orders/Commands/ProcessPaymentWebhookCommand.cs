@@ -413,7 +413,7 @@ internal sealed class ProcessPaymentWebhookCommandHandler(
         {
             var amount = Money.From(order.TotalAmount, Currency.From(order.Currency));
             var result = await paymentGateway.RefundAsync(
-                new RefundPaymentRequest(order.Id, paymentIntentId, amount, reason, $"late-refund-{order.Id:N}"),
+                new RefundPaymentRequest(order.Id, paymentIntentId, amount, reason, $"late-refund-{order.Id:N}-{paymentIntentId}"),
                 cancellationToken);
 
             if (!result.IsSuccess)

@@ -29,7 +29,7 @@ public sealed class PaymentsController(ISender sender) : PaymentsControllerBase
         [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey,
         CancellationToken cancellationToken) =>
         Respond(await sender.Send(
-            new InitiateCheckoutPaymentForOrderCommand(orderId, CurrentUserId, IsAdmin, idempotencyKey),
+            new InitiateCheckoutPaymentForOrderCommand(orderId, CurrentUserId, CanManageOrders, idempotencyKey),
             cancellationToken));
 
     /// <summary>

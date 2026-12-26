@@ -8,7 +8,7 @@ namespace NorthStar.Api.Admin.Controllers;
 
 [ApiController]
 [Route("api/admin/system")]
-[Authorize(Policy = AuthPolicies.DashboardView)]
+[Authorize(Policy = AuthPolicies.SystemHealthRead)]
 [ResponseCache(NoStore = true, Location = ResponseCacheLocation.None)]
 public sealed class AdminSystemController(IAdminSystemReadinessService readiness) : ControllerBase
 {
