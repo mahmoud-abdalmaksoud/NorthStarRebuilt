@@ -206,6 +206,23 @@ public sealed class AuthUseCaseTests(AuthUseCaseFixture shared)
 
     internal static ServiceProvider CreateProviderInternal(string connectionString) => CreateProvider(connectionString);
 
+    [Fact]
+    public async Task ProvisionStaffAsync_refuses_to_promote_existing_non_staff_customer()
+    {
+        if (SqlServerTestDatabase.SkipReason is not null)
+            return;
+
+        await using var provider = CreateProvider(shared.Database.ConnectionString);
+        await shared.ResetAsync(provider);
+
+        _ = Success(await SendAsync(provider, new RegisterUserCommand("preexisting@example.test", Password)));
+
+        await using var scope = provider.CreateAsyncScope();
+        var provisioning = scope.ServiceProvider.GetRequiredService<AuthProvisioning>();
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            provisioning.ProvisionStaffAsync("preexisting@example.test", ChangedPassword, "Operator", cancellationToken: CancellationToken.None));
+    }
+
     private static async Task InitializeAsync(ServiceProvider provider, bool provisionAdmin = false)
     {
         await using var scope = provider.CreateAsyncScope();

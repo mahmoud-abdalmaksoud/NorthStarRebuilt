@@ -42,6 +42,11 @@ public sealed class CatalogBusinessRulesAndSecurityTests
     [InlineData("http://[fe80::1]/img.jpg")]
     [InlineData("http://[fc00::1]/img.jpg")]
     [InlineData("http://[fd12:3456::1]/img.jpg")]
+    [InlineData("https://user:pass@cdn.example.com/img.jpg")]
+    [InlineData("https://printer.local/img.jpg")]
+    [InlineData("https://1.0.0.127.in-addr.arpa/img.jpg")]
+    [InlineData("http://elasticsearch:9200/img.jpg")]
+    [InlineData("http://localhost./img.jpg")]
     public void ProductImageUrl_rejects_non_http_and_internal_ssrf_targets(string unsafeUrl) =>
         Assert.Throws<ArgumentException>(() => ProductImageUrl.From(unsafeUrl));
 
