@@ -6,8 +6,8 @@
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.14" PrivateAssets="all" />
-    <PackageReference Include="Stripe.net" Version="53.2.0" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.16" PrivateAssets="all" />
+    <PackageReference Include="Stripe.net" Version="53.3.0" />
     <ProjectReference Include="../../../src/Payments/NorthStar.Persistence.Payments/NorthStar.Persistence.Payments.csproj" />
   </ItemGroup>
 </Project>
