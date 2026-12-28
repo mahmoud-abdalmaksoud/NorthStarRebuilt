@@ -5,8 +5,8 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.14" />
-    <PackageReference Include="Microsoft.Data.SqlClient" Version="6.1.8" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.16" />
+    <PackageReference Include="Microsoft.Data.SqlClient" Version="8.0.0" />
     <ProjectReference Include="../../../src/Inventory/NorthStar.Application.Inventory/NorthStar.Application.Inventory.csproj" />
     <ProjectReference Include="../../../src/Inventory/NorthStar.Domain.Inventory/NorthStar.Domain.Inventory.csproj" />
   </ItemGroup>
