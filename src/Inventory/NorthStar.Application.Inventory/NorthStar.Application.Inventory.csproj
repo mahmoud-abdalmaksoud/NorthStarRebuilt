@@ -5,7 +5,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="10.0.14" />
+    <PackageReference Include="Microsoft.Extensions.Logging.Abstractions" Version="11.0.1" />
     <ProjectReference Include="../../../src/Catalog/NorthStar.Application.Catalog/NorthStar.Application.Catalog.csproj" />
     <ProjectReference Include="../../../src/Shared/NorthStar.Application.Common/NorthStar.Application.Common.csproj" />
     <ProjectReference Include="../../../src/Inventory/NorthStar.Domain.Inventory/NorthStar.Domain.Inventory.csproj" />
